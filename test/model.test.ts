@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS, FLOOR, MIN, advise, estimate } from "../src/model.ts";
 import type { Constants, SessionState } from "../src/model.ts";
 
+/** An Opus 5.6 session at 200k, growing by 1k a call. */
 const opus: SessionState = { ctx: 200_000, growth: 1000, window1m: false, cacheRead: 0.05, factor: 1, ended: false };
 
 describe("the estimate", () => {

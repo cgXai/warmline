@@ -62,11 +62,19 @@ export interface Estimate {
 }
 
 /** The estimate for one session, or undefined when its trigger is unknown. */
-export function estimate(_s: SessionState, _k: Constants): Estimate | undefined {
-  throw new Error("not implemented");
+export function estimate(state: SessionState, known: Constants): Estimate | undefined {
+  const auto = state.window1m ? known.auto1m : known.auto;
+  if (auto === undefined) return undefined;
+  if (state.ctx >= auto || state.growth <= 0) return { calls: 0, saving: 0 };
+  // Without a compaction the context runs ctx + i x growth, with one post + i x growth: ctx - post less to read at each call.
+  const calls = Math.floor((auto - state.ctx) / state.growth);
+  return { calls, saving: state.factor * (state.cacheRead * (state.ctx - known.post) * calls - known.cost) };
 }
 
 /** The advice for one session, with its estimate. */
-export function advise(_s: SessionState, _k: Constants, _min: number, _floor: number): { readonly advice: Advice; readonly estimate: Estimate | undefined } {
-  throw new Error("not implemented");
+export function advise(state: SessionState, known: Constants, min: number, floor: number): { readonly advice: Advice; readonly estimate: Estimate | undefined } {
+  const found = estimate(state, known);
+  if (found === undefined) return { advice: "unknown", estimate: undefined };
+  if (state.ctx < floor || found.saving < min) return { advice: "keep", estimate: found };
+  return { advice: state.ended ? "clear at next boundary" : "compact now", estimate: found };
 }

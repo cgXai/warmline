@@ -4,6 +4,7 @@ import { compactionsOf, contextOf, isWindow1m, learn, segmentOf } from "../src/s
 import type { Compaction } from "../src/segment.ts";
 import { call, calls } from "./helpers.ts";
 
+/** When the synthetic calls start. */
 const T0 = Date.UTC(2026, 0, 1);
 
 describe("a call's context", () => {
