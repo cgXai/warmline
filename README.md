@@ -2,7 +2,7 @@
 
 **Status: pre-alpha, not published.** warmline is a command-line tool for Claude Code users. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
-> **It counts tokens only.** Each compaction can lose details your session needs, and warmline cannot see that. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). So by default it says `keep` under 300,000 tokens. That floor is a provisional guard on quality, not a measured value.
+> **It counts tokens only.** Each compaction can lose details your session needs, and warmline cannot see that. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). So by default it says `keep` under 300,000 tokens. That floor is a guard on quality, not a measured value, and it is **provisional: awaiting the owner's word**.
 
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
 
@@ -81,9 +81,9 @@ With fewer than 5 compactions, it uses these defaults and says so:
 |---|---|---|
 | auto | 367,000 tokens | median of 628 automatic compactions |
 | after | 100,000 tokens | median of 627 compactions |
-| cost | 144,000 to 331,000 tokens | worked out from the same medians, not yet measured on its own |
+| cost | 150,000 to 344,000 tokens | medians of the same 627 compactions |
 
-These are **one user's medians over 7 days**, measured with warmline itself on 2026-12-26 and rounded to a thousand. They are a starting point for a user with no history, not universal values. What warmline learns from your own compactions always comes first.
+These are **one user's medians over 7 days**, measured with warmline itself on 2026-12-26 and 27 and rounded to a thousand. They are a starting point for a user with no history, not universal values. What warmline learns from your own compactions always comes first.
 
 **The cost is a range**, because the transcript does not hold the summary or its length:
 
@@ -91,6 +91,17 @@ These are **one user's medians over 7 days**, measured with warmline itself on 2
 - the higher end adds a summary as long as Claude Code's own size after the compaction, the longest it can be.
 
 The best context is printed as a range for the same reason. The advice and the saving use the higher end, so they lean towards `keep`.
+
+### On real sessions
+
+One user's 22 active sessions, on 2026-12-26, with constants learned from their own compactions:
+
+| `--floor` | `compact now` | `keep` | Estimated saving, all advised sessions |
+|---|---|---|---|
+| 300,000 (default) | 3 | 19 | 0.16M tokens |
+| 0 | 6 | 16 | 0.85M tokens |
+
+The three that the default advises were 9 to 19 calls from their automatic compaction, so they had little left to save. This is one user on one day, and the savings are estimates.
 
 ## Limits
 
@@ -118,11 +129,11 @@ pnpm mutants    # mutation testing
   | File | Changes | Did not compile | Caught by a test | Survived |
   |---|---|---|---|---|
   | `src/errors.ts` | 7 | 6 | 1 | 0 |
-  | `src/model.ts` | 45 | 21 | 24 | 0 |
-  | `src/prices.ts` | 61 | 35 | 26 | 0 |
-  | `src/segment.ts` | 169 | 69 | 100 | 0 |
+  | `src/model.ts` | 70 | 26 | 44 | 0 |
+  | `src/prices.ts` | 58 | 35 | 23 | 0 |
+  | `src/segment.ts` | 158 | 65 | 93 | 0 |
   | `src/reader.ts` | 220 | 95 | 125 | 0 |
-  | `src/cli/run.ts` | 200 | 71 | 129 | 0 |
+  | `src/cli/run.ts` | 217 | 80 | 137 | 0 |
 
   Ten changes survived the first runs. Seven showed a missing test, now written; three changed nothing a user could see, and that code was simplified. `src/cli/bin.ts`, which only connects the real clock, folder and output, is left out of both mutation testing and coverage.
 - **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The capped runs of that file had no timeout and no crash: its changes that did not compile all carry a TypeScript error. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.

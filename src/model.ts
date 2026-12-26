@@ -30,9 +30,8 @@ export interface Constants {
 /**
  * The defaults, used below 5 compactions to learn from: this tool's own medians over one user's 7 days, measured 2026-12-26, rounded
  * to a thousand tokens. A default for a user with no history, not a universal: the learned constants always come first.
- * The two costs are provisional: worked out from those medians, not yet measured on their own.
  */
-export const DEFAULTS: Constants = { auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 331_000, costLow: 144_000, source: "default", samples: 627 };
+export const DEFAULTS: Constants = { auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 344_000, costLow: 150_000, source: "default", samples: 627 };
 
 /** Below this context, the advice is always to keep: a provisional guard on quality, since each compaction can lose details that tokens do not show. */
 export const FLOOR = 300_000;

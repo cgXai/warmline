@@ -14,7 +14,7 @@ const BEST = { low: 160_000, high: 180_000 };
 
 describe("the estimate", () => {
   it("has cited defaults: one user, 7 days, 628 automatic compactions", () => {
-    expect(DEFAULTS).toEqual({ auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 331_000, costLow: 144_000, source: "default", samples: 627 });
+    expect(DEFAULTS).toEqual({ auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 344_000, costLow: 150_000, source: "default", samples: 627 });
     expect(FLOOR).toBe(300_000);
     expect(MIN).toBe(0);
   });
