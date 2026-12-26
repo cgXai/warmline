@@ -13,7 +13,7 @@ const REPO = join(import.meta.dirname, "..");
 
 /** The assistant lines of an active session, the marker in every content. */
 function marked(model?: string): string[] {
-  return [userLine(MARKER), ...calls(NOW - 120_000, [199_000, 200_000], model).map((one) => line(one, MARKER, MARKER)), userLine(MARKER), `{"usage" ${MARKER}`];
+  return [userLine(MARKER), ...calls(NOW - 120_000, [199_000, 200_000], model).map((one, i) => line(one, MARKER, `${MARKER}-${String(i)}`)), userLine(MARKER), `{"usage" ${MARKER}`];
 }
 
 /** Every file under a folder, by path, leaving out the given names. */

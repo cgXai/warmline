@@ -89,7 +89,7 @@ describe("the compactions in a session", () => {
 });
 
 describe("learning the constants", () => {
-  const drop = (before: number, after: number, cost: number | undefined = 200_000): Compaction => ({ before, after, cost });
+  const drop = (before: number, after: number, cost = 200_000): Compaction => ({ before, after, cost });
 
   it("falls back to the cited defaults under 5 compactions", () => {
     expect(learn([drop(350_000, 30_000), drop(360_000, 30_000), drop(370_000, 30_000), drop(380_000, 30_000)])).toEqual(DEFAULTS);
@@ -105,7 +105,7 @@ describe("learning the constants", () => {
 
   it("does not count a compaction with no cost towards the 5", () => {
     const four = [drop(350_000, 30_000), drop(360_000, 30_000), drop(370_000, 30_000), drop(380_000, 30_000)];
-    expect(learn([...four, drop(390_000, 30_000, undefined)])).toEqual(DEFAULTS);
+    expect(learn([...four, { before: 390_000, after: 30_000, cost: undefined }])).toEqual(DEFAULTS);
   });
 
   it("takes the medians from 5 or more", () => {

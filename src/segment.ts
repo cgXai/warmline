@@ -91,7 +91,7 @@ function medianOf(values: readonly number[]): number | undefined {
 
 /** Learns the constants from every session's compactions; the cited defaults under 5 of them. */
 export function learn(all: readonly Compaction[]): Constants {
-  const costed = all.flatMap(({ before, after, cost }) => (cost === undefined ? [] : [{ before, after, cost }]));
+  const costed = all.flatMap((one) => (one.cost === undefined ? [] : [{ ...one, cost: one.cost }]));
   const standard = costed.filter(({ before }) => before <= SPLIT).map(({ before }) => before);
   const wide = costed.filter(({ before }) => before > SPLIT).map(({ before }) => before);
   const [auto, auto1m] = [medianOf(standard), medianOf(wide)];

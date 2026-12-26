@@ -68,7 +68,7 @@ export function callOf(line: unknown): Call | "malformed" | undefined {
     output: countOf(raw["output_tokens"]),
   };
   const at = Date.parse(String(line["timestamp"]));
-  const usable = [at, ...Object.values(usage)].every((value) => Number.isFinite(value));
+  const usable = [at, usage.input, usage.cacheRead, usage.cacheWrite5m, usage.cacheWrite1h, usage.output].every((value) => Number.isFinite(value));
   return usable && typeof model === "string" ? { at, model, usage } : "malformed";
 }
 

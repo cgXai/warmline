@@ -37,7 +37,7 @@ const ACTIVE_MS = 3_600_000;
 /** A day, milliseconds. */
 const DAY_MS = 86_400_000;
 
-/** The flags, parsed. */
+/** The asked, parsed. */
 interface Flags {
   /** The projects folder. */
   readonly projects: string;
@@ -167,21 +167,21 @@ interface Gathered {
 }
 
 /** Reads the recent transcripts: the active sessions, and the constants all of them teach. */
-async function gather(flags: Flags): Promise<Gathered> {
+async function gather(asked: Flags): Promise<Gathered> {
   const active: Active[] = [];
   const compactions: Compaction[] = [];
   let malformed = 0;
-  const listed = await reading(flags.projects, listTranscripts(flags.projects));
-  const recent = listed.filter(({ modified }) => modified >= flags.now - flags.learnDays * DAY_MS);
+  const listed = await reading(asked.projects, listTranscripts(asked.projects));
+  const recent = listed.filter(({ modified }) => modified >= asked.now - asked.learnDays * DAY_MS);
   for (const { folder, path } of recent) {
     const found = await reading(path, readCalls(path));
     malformed += found.malformed;
-    const calls = found.calls.filter(({ at }) => at <= flags.now);
+    const calls = found.calls.filter(({ at }) => at <= asked.now);
     compactions.push(...compactionsOf(calls));
     const [last, segment] = [calls.at(-1), segmentOf(calls)];
-    if (last !== undefined && segment !== undefined && last.at >= flags.now - ACTIVE_MS) active.push({ folder, calls, segment, model: last.model });
+    if (last !== undefined && segment !== undefined && last.at >= asked.now - ACTIVE_MS) active.push({ folder, calls, segment, model: last.model });
   }
-  return { active: active.sort((left, right) => right.segment.ctx - left.segment.ctx), known: learn(compactions), read: { transcripts: recent.length, days: flags.learnDays, malformed } };
+  return { active: active.sort((left, right) => right.segment.ctx - left.segment.ctx), known: learn(compactions), read: { transcripts: recent.length, days: asked.learnDays, malformed } };
 }
 
 /** The active sessions' names: the folder's, numbered from its second transcript on. */
@@ -195,13 +195,13 @@ function namesOf(active: readonly Active[]): string[] {
 }
 
 /** One session's row. */
-function rowOf(one: Active, session: string, ended: boolean, known: Constants, flags: Flags): Row {
+function rowOf(one: Active, session: string, ended: boolean, known: Constants, asked: Flags): Row {
   const { ctx, growth, calls } = one.segment;
   const price = priceOf(one.model, ctx);
   const { advice, estimate } =
     price === undefined
       ? { advice: "unknown" as const, estimate: undefined }
-      : advise({ ctx, growth, window1m: isWindow1m(one.calls), cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, flags.min, flags.floor);
+      : advise({ ctx, growth, window1m: isWindow1m(one.calls), cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, asked.min, asked.floor);
   return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, advice };
 }
 
@@ -250,37 +250,37 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
 }
 
 /** Advises, once the flags are known. */
-async function advice(flags: Flags, io: Io): Promise<number> {
-  const { active, known, read } = await gather(flags);
+async function print(asked: Flags, io: Io): Promise<number> {
+  const { active, known, read } = await gather(asked);
   const names = namesOf(active);
   const rows = active.map((one, i) => {
     const name = String(names[i]);
-    return rowOf(one, flags.anonymise ? `session-${String(i + 1)}` : name, flags.ended.includes(name), known, flags);
+    return rowOf(one, asked.anonymise ? `session-${String(i + 1)}` : name, asked.ended.includes(name), known, asked);
   });
-  const unmatched = flags.ended.filter((name) => !names.includes(name)).length;
+  const unmatched = asked.ended.filter((name) => !names.includes(name)).length;
   if (unmatched > 0) io.err(`warmline: ${String(unmatched)} --ended name matched no active session\n`);
-  io.out(flags.json ? jsonOf(rows, known, read) : tableOf(rows, known, read));
+  io.out(asked.json ? jsonOf(rows, known, read) : tableOf(rows, known, read));
   return 0;
 }
 
 /** Runs the command; resolves to its exit status (0 advice given, 2 unreadable input, 64 bad usage). */
 export async function run(argv: readonly string[], io: Io): Promise<number> {
-  let flags: Flags;
+  let asked: Flags;
   try {
-    flags = flagsOf(argv, io);
+    asked = flagsOf(argv, io);
   } catch (error) {
     io.err(`warmline: ${messageOf(error)}\n${USAGE}`);
     return 64;
   }
-  if (flags.help) {
+  if (asked.help) {
     io.out(USAGE);
     return 0;
   }
   try {
-    return await advice(flags, io);
+    return await print(asked, io);
   } catch (error) {
     if (!(error instanceof Unreadable)) throw error;
-    const what = flags.anonymise ? "a transcript or folder, its path hidden by --anonymise" : error.path;
+    const what = asked.anonymise ? "a transcript or folder, its path hidden by --anonymise" : error.path;
     io.err(`warmline: cannot read ${what} (${error.code})\n`);
     return 2;
   }
