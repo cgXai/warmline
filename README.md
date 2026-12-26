@@ -2,7 +2,7 @@
 
 **Status: pre-alpha, not published.** warmline is a command-line tool for Claude Code users. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
-> **Known problem: do not rely on the advice yet.** A first run on real transcripts showed two faults. A session that once passed 500,000 tokens is treated as a 1M-window session for good, which can say `compact now` wrongly. The learned cost of a compaction is too high, which can say `keep` wrongly. The tests pass because their synthetic sessions did not show this. A fix is planned.
+> **Do not rely on the advice yet.** A first run on real transcripts showed wrong advice. The rules have since changed, but no second real run has checked them, and the defaults still come from the older measurement.
 
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
 
@@ -42,7 +42,7 @@ Exit status: 0 when it advises, 2 when a folder or transcript cannot be read, 64
 
 - It reads `~/.claude/projects/*/*.jsonl`, **read-only**. Subagents' transcripts are left out.
 - **Nothing leaves your machine**: warmline has no network code, writes no file and has no runtime dependency.
-- From each call it keeps the time, the model and the token counts. It also reads the message's id, only to count each call once. The line that holds them is parsed whole, but message contents are never kept or printed.
+- From each call it keeps the time, the model and the token counts. From each compaction Claude Code marks in the transcript, it keeps the time, whether it was automatic, and the sizes before and after. It also reads the ids of both, only to count each once. The lines that hold them are parsed whole, but message contents are never kept or printed.
 - The table shows these columns: **session**, context, growth per call, calls since the last compaction, calls to the automatic compaction, estimated saving, advice.
 - **The session column is the transcript folder's name, which can contain your user name and your project's name.** Use `--anonymise` before you share the output: rows become `session-1`, `session-2`..., numbered from the largest context. An error message then hides the path too.
 
@@ -58,11 +58,11 @@ calls to auto = (auto - context) / growth per call, rounded down
 Each call reads the whole context again from the cache. Compacting now makes the context smaller for every call until the automatic compaction would have happened anyway. The saving is in input tokens of Claude Opus 5.6.
 
 - **Cache-read ratio** and **price factor** (the model's input price over Opus 5.6's) come from [the published price table](https://platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-26. They are copied into `src/prices.ts` and do not update themselves.
-- **auto** is the context at which the automatic compaction happens, **after** the context just after it, and **cost** what a compaction costs.
+- **auto** is the context at which the automatic compaction happens, **after** the context of the first call after it, and **cost** what a compaction costs.
 
 ### Where auto, after and cost come from
 
-warmline learns them from your own compactions: it takes the medians over the transcripts it reads. This is a **sample of recent transcripts** (the last 7 days unless you change `--learn-days`), not your whole history. Every output says how many transcripts were read, and over how many compactions each constant was learned.
+warmline learns them from your own compactions, which Claude Code marks in the transcripts with their sizes. It takes the medians over the compactions of the last 7 days (change it with `--learn-days`): a **recent sample**, not your whole history. Only automatic compactions count for `auto`; manual ones count for the other two. A compaction copied into a resumed session's transcript counts once. Every output says how many transcripts were read, and over how many compactions each constant was learned.
 
 With fewer than 5 compactions, it uses these defaults and says so:
 
@@ -72,16 +72,16 @@ With fewer than 5 compactions, it uses these defaults and says so:
 | after | 36,000 tokens | the same |
 | cost | 220,000 tokens | the same |
 
-The learned cost of one compaction is itself an estimate. The transcript does not hold the call that writes the summary, so warmline counts one cache read of the old context, output tokens for the whole new context, and the first call after it.
+The learned cost of one compaction is itself an estimate. The transcript holds neither the call that writes the summary nor the summary's length. warmline counts one cache read of the old context, the summary as output tokens, and the first call after it. For the summary's length it takes Claude Code's own size after the compaction, which is an **upper bound**: the real cost is probably lower, so the advice leans towards `keep`.
 
 ## Limits
 
-- **Contexts past 500,000 tokens.** Their automatic trigger is learned separately, and only from 5 compactions past that size. Until then the advice is `unknown`. A session that will grow past 500,000 but has not yet is treated like the others.
-- **A compaction is seen as a drop** of the context below half of the previous call's. Manual and idle compactions count too, and they can lower the learned trigger.
+- **Contexts past 500,000 tokens.** A session counts as a 1M-window one when its context passed 500,000 at its last automatic compaction, or since. The automatic trigger there is learned separately, from at least 5 such compactions. Until then the advice is `unknown`. A session that has never compacted and is still under 500,000 is treated as a standard one, even if its window is larger.
+- **No marks, no learning.** Without Claude Code's compaction marks (an older version, for example), warmline uses the defaults. A drop in context alone is not counted as a compaction.
+- **Just after a compaction**, before the next call, the table still shows the old context, with 0 calls since the compaction and the advice `keep`.
 - **The defaults are one machine's medians.** Yours can differ.
 - **Growth is an average** since the last compaction. The next calls can be larger or smaller.
 - **Quality is not estimated.** warmline counts tokens only; what a compaction loses is yours to judge.
-- **A resumed session copied to a new transcript** can have its compactions counted twice in the medians.
 
 ## Development
 

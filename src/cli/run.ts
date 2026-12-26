@@ -6,7 +6,7 @@ import { FLOOR, MIN, advise } from "../model.ts";
 import type { Advice, Constants } from "../model.ts";
 import { PRICE_SOURCE, factorOf, priceOf } from "../prices.ts";
 import { listTranscripts, readCalls } from "../reader.ts";
-import { compactionsOf, isWindow1m, learn, segmentOf } from "../segment.ts";
+import { compactionsOf, contextOf, isWindow1m, learn, segmentOf, sinceLast } from "../segment.ts";
 import type { Call, Compaction, Segment } from "../segment.ts";
 
 /** What the command needs from the outside world, so that every test controls it. */
@@ -138,8 +138,8 @@ async function reading<T>(path: string, read: Promise<T>): Promise<T> {
 interface Active {
   /** The folder's name. */
   readonly folder: string;
-  /** Its calls, oldest first. */
-  readonly calls: readonly Call[];
+  /** Whether it runs a 1M-token window. */
+  readonly window1m: boolean;
   /** The calls since its last compaction. */
   readonly segment: Segment;
   /** The model of its last call. */
@@ -152,7 +152,7 @@ interface Read {
   readonly transcripts: number;
   /** Changed in the last how many days. */
   readonly days: number;
-  /** The unusable usage lines. */
+  /** The unusable lines. */
   readonly malformed: number;
 }
 
@@ -166,20 +166,28 @@ interface Gathered {
   readonly read: Read;
 }
 
+/** What the calls since a session's last compaction tell; just after one, before any call, the context is the last known and nothing is to gain. */
+function currentOf(last: Call, since: readonly Call[]): Segment {
+  return segmentOf(since) ?? { ctx: contextOf(last), growth: 0, calls: 0 };
+}
+
 /** Reads the recent transcripts: the active sessions, and the constants all of them teach. */
 async function gather(asked: Flags): Promise<Gathered> {
   const active: Active[] = [];
   const compactions: Compaction[] = [];
   let malformed = 0;
   const listed = await reading(asked.projects, listTranscripts(asked.projects));
-  const recent = listed.filter(({ modified }) => modified >= asked.now - asked.learnDays * DAY_MS);
+  const from = asked.now - asked.learnDays * DAY_MS;
+  const recent = listed.filter(({ modified }) => modified >= from);
   for (const { folder, path } of recent) {
     const found = await reading(path, readCalls(path));
     malformed += found.malformed;
     const calls = found.calls.filter(({ at }) => at <= asked.now);
-    compactions.push(...compactionsOf(calls));
-    const [last, segment] = [calls.at(-1), segmentOf(calls)];
-    if (last !== undefined && segment !== undefined && last.at >= asked.now - ACTIVE_MS) active.push({ folder, calls, segment, model: last.model });
+    const marks = found.marks.filter(({ at }) => at <= asked.now);
+    // A transcript changed lately can hold much older compactions.
+    compactions.push(...compactionsOf(calls, marks.filter(({ at }) => at >= from)));
+    const last = calls.at(-1);
+    if (last !== undefined && last.at >= asked.now - ACTIVE_MS) active.push({ folder, window1m: isWindow1m(calls, marks), segment: currentOf(last, sinceLast(calls, marks)), model: last.model });
   }
   return { active: active.sort((left, right) => right.segment.ctx - left.segment.ctx), known: learn(compactions), read: { transcripts: recent.length, days: asked.learnDays, malformed } };
 }
@@ -201,7 +209,7 @@ function rowOf(one: Active, session: string, ended: boolean, known: Constants, a
   const { advice, estimate } =
     price === undefined
       ? { advice: "unknown" as const, estimate: undefined }
-      : advise({ ctx, growth, window1m: isWindow1m(one.calls), cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, asked.min, asked.floor);
+      : advise({ ctx, growth, window1m: one.window1m, cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, asked.min, asked.floor);
   return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, advice };
 }
 
@@ -232,7 +240,7 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
   const wide = known.auto1m === undefined ? `unknown (${String(known.auto1mSamples)} compactions)` : `${thousands(known.auto1m)}k ${from("learned", known.auto1mSamples)}`;
   const shared = from(known.source, known.samples);
   return [
-    `Read: ${String(read.transcripts)} transcripts, those changed in the last ${String(read.days)} days; the constants are learned from them alone.`,
+    `Read: ${String(read.transcripts)} transcripts, those changed in the last ${String(read.days)} days; the constants are learned from their compactions of those days.`,
     "",
     "| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |",
     "|---|---|---|---|---|---|---|",
@@ -244,7 +252,7 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
     `Constants: auto ${thousands(known.auto)}k ${from(known.autoSource, known.autoSamples)}; auto past 500k ${wide}; after ${thousands(known.post)}k ${shared}; cost ${thousands(known.cost)}k ${shared}.`,
     "Defaults: medians measured on one machine over one week of December 2026.",
     "unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.",
-    ...(read.malformed === 0 ? [] : [`Skipped: ${String(read.malformed)} malformed usage lines.`]),
+    ...(read.malformed === 0 ? [] : [`Skipped: ${String(read.malformed)} malformed lines.`]),
     "",
   ].join("\n");
 }

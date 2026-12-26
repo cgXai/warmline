@@ -37,7 +37,7 @@ describe("the privacy law", () => {
   });
 
   it.each([[[]], [["--json"]], [["--anonymise"]]])("nothing else a compaction mark holds is ever printed: %j", async (flags) => {
-    const marks = Array.from({ length: 5 }, (_, i) => compaction(NOW - (i + 2) * 3_600_000, { id: `${MARKER}-${String(i)}` }).with(1, markLine(NOW - (i + 2) * 3_600_000, { id: `${MARKER}-${String(i)}` }, MARKER))).flat();
+    const marks = Array.from({ length: 5 }, (_none, i) => compaction(NOW - (i + 2) * 3_600_000, { id: `${MARKER}-${String(i)}` }).with(1, markLine(NOW - (i + 2) * 3_600_000, { id: `${MARKER}-${String(i)}` }, MARKER))).flat();
     const { status, out, err } = await runOn(projects({ alpha: [...marks, ...marked()] }), NOW, ...flags);
     expect(status).toBe(0);
     expect(out + err).not.toContain(MARKER);

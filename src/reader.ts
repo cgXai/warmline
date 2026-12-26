@@ -1,10 +1,10 @@
-/** Reads Claude Code's transcripts read-only, line by line, keeping only each call's time, model and usage counts. */
+/** Reads Claude Code's transcripts read-only, line by line, keeping only each call's time, model and usage counts, and each compaction mark's time, kind and sizes. */
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Usage } from "./prices.ts";
 import { contextOf } from "./segment.ts";
-import type { Call } from "./segment.ts";
+import type { Call, Mark } from "./segment.ts";
 
 /** How many bytes are read at a time. */
 const CHUNK = 1 << 20;
@@ -19,11 +19,13 @@ export interface Transcript {
   readonly modified: number;
 }
 
-/** One transcript's calls, and how many of its usage lines could not be used. */
+/** One transcript's calls and compaction marks, and how many of their lines could not be used. */
 export interface Reading {
   /** The calls, oldest first, each counted once. */
   readonly calls: readonly Call[];
-  /** The lines that mention usage but do not parse, or carry an impossible time or count. */
+  /** The compactions Claude Code marked, in the file's order. */
+  readonly marks: readonly Mark[];
+  /** The lines of calls and marks that do not parse, or carry an impossible time or count. */
   readonly malformed: number;
 }
 
@@ -81,6 +83,17 @@ export function entryOf(line: unknown): Entry | "malformed" | undefined {
   return usable && typeof model === "string" ? { id: message["id"], call: { at, model, usage } } : "malformed";
 }
 
+/** Keeps a parsed line's compaction mark; undefined when it is none, "malformed" when its time, kind or sizes are impossible. */
+export function markOf(line: unknown): Mark | "malformed" | undefined {
+  if (!isRecord(line) || line["type"] !== "system" || line["subtype"] !== "compact_boundary" || line["isSidechain"] === true) return undefined;
+  const held = isRecord(line["compactMetadata"]) ? line["compactMetadata"] : {};
+  const [at, before, trigger] = [Date.parse(String(line["timestamp"])), countOf(held["preTokens"] ?? NaN), held["trigger"]];
+  const summary = held["postTokens"] === undefined ? undefined : countOf(held["postTokens"]);
+  const usable = [at, before, summary ?? 0].every((value) => Number.isFinite(value)) && (trigger === "auto" || trigger === "manual");
+  // A mark without an id is its own.
+  return usable ? { id: line["uuid"] ?? Symbol("no id"), at, auto: trigger === "auto", before, summary } : "malformed";
+}
+
 /** A call's tokens, all of them: of two copies of a call, the one with the most is the whole one. */
 function tokensOf(call: Call): number {
   return contextOf(call) + call.usage.output;
@@ -95,15 +108,18 @@ function parsed(text: string): unknown {
   }
 }
 
-/** Reads one transcript as a stream, counting each message id once. */
+/** Reads one transcript as a stream: its calls, counting each message id once, and its compaction marks. */
 export async function readCalls(path: string): Promise<Reading> {
   const calls = new Map<unknown, Call>();
+  const marks: Mark[] = [];
   let malformed = 0;
   const take = (text: string): void => {
-    // A line without the word holds no call: most of a transcript's bytes are never parsed.
-    if (!text.includes('"usage"')) return;
+    // A line without either word holds no call and no mark: most of a transcript's bytes are never parsed.
+    if (!text.includes('"usage"') && !text.includes('"compact_boundary"')) return;
     const line = parsed(text);
-    const entry = line === undefined ? "malformed" : entryOf(line);
+    const mark = markOf(line);
+    if (typeof mark === "object") marks.push(mark);
+    const entry = line === undefined || mark === "malformed" ? "malformed" : entryOf(line);
     if (entry === "malformed") malformed += 1;
     if (entry === undefined || entry === "malformed") return;
     const { call } = entry;
@@ -119,5 +135,5 @@ export async function readCalls(path: string): Promise<Reading> {
     rest = text.slice(end);
   }
   take(rest);
-  return { calls: [...calls.values()].sort((left, right) => left.at - right.at), malformed };
+  return { calls: [...calls.values()].sort((left, right) => left.at - right.at), marks, malformed };
 }

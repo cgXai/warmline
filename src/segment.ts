@@ -1,4 +1,4 @@
-/** Splits a session's calls at its compactions; measures its growth since the last one; learns the constants. */
+/** Splits a session's calls at its compactions; measures its growth since the last one; learns the constants from Claude Code's own marks. */
 import { DEFAULTS } from "./model.ts";
 import type { Constants } from "./model.ts";
 import { ownCost, priceOf } from "./prices.ts";
@@ -26,7 +26,7 @@ export function contextOf(call: Call): number {
   return input + cacheRead + cacheWrite5m + cacheWrite1h;
 }
 
-/** The calls since the last compaction, oldest first, and the growth per call over them. */
+/** The calls since the last compaction and the growth per call over them. */
 export interface Segment {
   /** The live context. */
   readonly ctx: number;
@@ -49,36 +49,55 @@ export function segmentOf(calls: readonly Call[]): Segment | undefined {
   return { ctx, growth: count === 1 ? 0 : (ctx - first) / (count - 1), calls: count };
 }
 
-/** One compaction seen in a session: the context before and after it, and its cost. */
-export interface Compaction {
-  /** Context of the last call before the drop. */
+/** A compaction as Claude Code marks it in the transcript, the only fields the advisor keeps. */
+export interface Mark {
+  /** The line's id, which a resumed session's copy keeps. */
+  readonly id: unknown;
+  /** When it happened, milliseconds since the epoch. */
+  readonly at: number;
+  /** Whether Claude Code started it by itself. */
+  readonly auto: boolean;
+  /** The context before it. */
   readonly before: number;
+  /** Claude Code's own size after it, or undefined when the mark does not say: an upper bound of the summary's length. */
+  readonly summary: number | undefined;
+}
+
+/** The calls since the last compaction marked. */
+export function sinceLast(calls: readonly Call[], marks: readonly Mark[]): readonly Call[] {
+  const from = Math.max(-Infinity, ...marks.map(({ at }) => at));
+  return calls.filter(({ at }) => at > from);
+}
+
+/** One compaction, with what the calls around its mark tell. */
+export interface Compaction extends Mark {
+  /** What it left and what it cost, or undefined when the transcript or the price table does not tell. */
+  readonly result: Result | undefined;
+}
+
+/** What a compaction left, and its cost. */
+export interface Result {
   /** Context of the first call after it. */
   readonly after: number;
-  /** Its estimated cost, input tokens of its own model, or undefined for an unknown model. */
-  readonly cost: number | undefined;
+  /** Its estimated cost, input tokens of its own model. */
+  readonly cost: number;
 }
 
-/** A compaction's estimated cost: the summary call, which the transcript does not hold (the old context read once, the new one written), and the first call after it. */
-function costOf(last: Call, next: Call): number | undefined {
-  const [before, after] = [contextOf(last), contextOf(next)];
+/** A compaction's result: the summary call, which the transcript does not hold (the old context read once, the summary written), and the first call after it. */
+function resultOf({ at, before, summary }: Mark, calls: readonly Call[]): Result | undefined {
+  const last = calls.findLast((one) => one.at <= at);
+  // A copied call can hold no tokens: it says nothing of the new context.
+  const next = calls.find((one) => one.at > at && contextOf(one) > 0);
+  if (last === undefined || next === undefined || summary === undefined) return undefined;
+  const after = contextOf(next);
   const [old, now] = [priceOf(last.model, before), priceOf(next.model, after)];
   if (old === undefined || now === undefined) return undefined;
-  return old.cacheRead * before + old.output * after + ownCost(next.usage, now);
+  return { after, cost: old.cacheRead * before + old.output * summary + ownCost(next.usage, now) };
 }
 
-/** The compactions in one session's calls (oldest first): each drop below half the previous context, but not to zero. */
-export function compactionsOf(calls: readonly Call[]): Compaction[] {
-  const found: Compaction[] = [];
-  let last: Call | undefined;
-  for (const next of calls) {
-    if (last !== undefined) {
-      const [before, after] = [contextOf(last), contextOf(next)];
-      if (after > 0 && after * 2 < before) found.push({ before, after, cost: costOf(last, next) });
-    }
-    last = next;
-  }
-  return found;
+/** The compactions marked in one session, with its calls (oldest first). */
+export function compactionsOf(calls: readonly Call[], marks: readonly Mark[]): Compaction[] {
+  return marks.map((mark) => ({ ...mark, result: resultOf(mark, calls) }));
 }
 
 /** The median of some numbers, or undefined under enough of them. */
@@ -89,23 +108,29 @@ function medianOf(values: readonly number[]): number | undefined {
   return middle.reduce((sum, value) => sum + value, 0) / middle.length;
 }
 
-/** Learns the constants from every session's compactions; the cited defaults under 5 of them. */
+/** Learns the constants from every session's compactions, each id counted once; the cited defaults under 5 of them. */
 export function learn(all: readonly Compaction[]): Constants {
-  const costed = all.flatMap((one) => (one.cost === undefined ? [] : [{ ...one, cost: one.cost }]));
-  const standard = costed.filter(({ before }) => before <= SPLIT).map(({ before }) => before);
-  const wide = costed.filter(({ before }) => before > SPLIT).map(({ before }) => before);
+  const once = new Map<unknown, Compaction>();
+  // Of two copies of a compaction, the one whose result is known.
+  for (const one of all) if (once.get(one.id)?.result === undefined) once.set(one.id, one);
+  const found = [...once.values()];
+  // A manual compaction does not say where the automatic one fires.
+  const triggers = found.filter((one) => one.auto).map(({ before }) => before);
+  const [standard, wide] = [triggers.filter((before) => before <= SPLIT), triggers.filter((before) => before > SPLIT)];
+  const results = found.flatMap(({ result }) => result ?? []);
   const [auto, auto1m] = [medianOf(standard), medianOf(wide)];
-  const [post, cost] = [medianOf(costed.map(({ after }) => after)), medianOf(costed.map((one) => one.cost))];
+  const [post, cost] = [medianOf(results.map(({ after }) => after)), medianOf(results.map((one) => one.cost))];
   return {
     ...DEFAULTS,
     ...(auto !== undefined && { auto, autoSource: "learned", autoSamples: standard.length }),
-    ...(post !== undefined && cost !== undefined && { post, cost, source: "learned", samples: costed.length }),
+    ...(post !== undefined && cost !== undefined && { post, cost, source: "learned", samples: results.length }),
     auto1m,
     auto1mSamples: wide.length,
   };
 }
 
-/** Whether a session runs a 1M-token window: its context ever went past the split. */
-export function isWindow1m(calls: readonly Call[]): boolean {
-  return calls.some((one) => contextOf(one) > SPLIT);
+/** Whether a session runs a 1M-token window: its context went past the split at its last automatic compaction, or since. A manual one says nothing of the window. */
+export function isWindow1m(calls: readonly Call[], marks: readonly Mark[]): boolean {
+  const last = marks.filter(({ auto }) => auto).toSorted((left, right) => left.at - right.at).slice(-1);
+  return last.some(({ before }) => before > SPLIT) || sinceLast(calls, last).some((one) => contextOf(one) > SPLIT);
 }

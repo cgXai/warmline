@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { entryOf, listTranscripts, readCalls } from "../src/reader.ts";
+import { entryOf, listTranscripts, markOf, readCalls } from "../src/reader.ts";
 import type { Call } from "../src/segment.ts";
-import { call, calls, line, projects, userLine } from "./helpers.ts";
+import { call, calls, line, markLine, projects, userLine } from "./helpers.ts";
 
 /** When the synthetic calls start. */
 const T0 = Date.UTC(2026, 0, 1);
@@ -77,10 +77,57 @@ describe("one parsed line", () => {
   });
 });
 
+describe("one parsed compaction mark", () => {
+  /** A mark's line with these sizes and extra fields. */
+  const made = (held: unknown, extra: Readonly<Record<string, unknown>> = {}): unknown => ({ type: "system", subtype: "compact_boundary", uuid: "a", timestamp: "2026-01-01T00:00:00.000Z", compactMetadata: held, ...extra });
+  const sizes = { trigger: "auto", preTokens: 367_000, postTokens: 37_000 };
+
+  it("keeps its id, time, kind and sizes, and nothing else", () => {
+    expect(markOf(JSON.parse(markLine(T0, { id: "a" }, "content the advisor must drop")))).toStrictEqual({ id: "a", at: T0, auto: true, before: 367_000, summary: 37_000 });
+    expect(markOf(made({ ...sizes, trigger: "manual" }))).toMatchObject({ auto: false });
+  });
+
+  it("may lack the size after", () => {
+    expect(markOf(made({ trigger: "auto", preTokens: 1 }))).toStrictEqual({ id: "a", at: T0, auto: true, before: 1, summary: undefined });
+  });
+
+  it("is its own when it has no id", () => {
+    const [one, two] = [markOf(made(sizes, { uuid: undefined })), markOf(made(sizes, { uuid: undefined }))];
+    expect(one).toMatchObject({ before: 367_000 });
+    expect(typeof one === "object" && typeof two === "object" && one.id === two.id).toBe(false);
+  });
+
+  it.each([
+    ["null", null],
+    ["another type", made(sizes, { type: "user" })],
+    ["another system line", made(sizes, { subtype: "other" })],
+    ["a subagent's", made(sizes, { isSidechain: true })],
+  ])("is none: %s", (_name, value) => {
+    expect(markOf(value)).toBeUndefined();
+  });
+
+  it.each([
+    ["no sizes", made(undefined)],
+    ["no size before", made({ trigger: "auto", postTokens: 1 })],
+    ["an impossible size before", made({ ...sizes, preTokens: -1 })],
+    ["an impossible size after", made({ ...sizes, postTokens: "7" })],
+    ["another kind", made({ ...sizes, trigger: "other" })],
+    ["a time that is no date", made(sizes, { timestamp: "yesterday" })],
+  ])("is malformed: %s", (_name, value) => {
+    expect(markOf(value)).toBe("malformed");
+  });
+});
+
 describe("one transcript", () => {
   it("gives its calls, passing over the lines that are none", async () => {
     const made = calls(T0, [100_000, 110_000]);
-    expect(await readCalls(transcript([userLine(), ...made.map((one) => line(one)), userLine()]))).toStrictEqual({ calls: made, malformed: 0 });
+    expect(await readCalls(transcript([userLine(), ...made.map((one) => line(one)), userLine()]))).toStrictEqual({ calls: made, marks: [], malformed: 0 });
+  });
+
+  it("gives its compaction marks, and counts the ones it cannot use", async () => {
+    const [good, bad] = [markLine(T0, { id: "a" }), markLine(T0, { id: "b", before: -1 })];
+    const marks = [{ id: "a", at: T0, auto: true, before: 367_000, summary: 37_000 }];
+    expect(await readCalls(transcript([line(call(T0, 5000)), good, bad, good.slice(0, -5)]))).toEqual({ calls: [call(T0, 5000)], marks, malformed: 2 });
   });
 
   it("reads a last line with no newline, and an empty file", async () => {
@@ -88,12 +135,12 @@ describe("one transcript", () => {
     writeFileSync(join(root, "open.jsonl"), line(call(T0, 5000)));
     writeFileSync(join(root, "empty.jsonl"), "");
     expect((await readCalls(join(root, "open.jsonl"))).calls).toHaveLength(1);
-    expect(await readCalls(join(root, "empty.jsonl"))).toEqual({ calls: [], malformed: 0 });
+    expect(await readCalls(join(root, "empty.jsonl"))).toEqual({ calls: [], marks: [], malformed: 0 });
   });
 
   it("counts a message once, however many lines repeat its id", async () => {
     const [first, second] = [call(T0, 100_000), call(T0 + 60_000, 110_000)];
-    expect(await readCalls(transcript([line(first, "x", "a"), line(first, "y", "a"), line(second, "x", "b"), line(first, "z", "a")]))).toEqual({ calls: [first, second], malformed: 0 });
+    expect(await readCalls(transcript([line(first, "x", "a"), line(first, "y", "a"), line(second, "x", "b"), line(first, "z", "a")]))).toEqual({ calls: [first, second], marks: [], malformed: 0 });
   });
 
   it("knows a repeated id whose characters fall across two chunks of the file", async () => {
@@ -128,14 +175,14 @@ describe("one transcript", () => {
     const good = call(T0, 100_000);
     const cut = line(good).slice(0, -5);
     const bad = JSON.stringify(raw({ input_tokens: -1 }));
-    expect(await readCalls(transcript([cut, line(good), bad, "{ not json", ""]))).toEqual({ calls: [good], malformed: 2 });
+    expect(await readCalls(transcript([cut, line(good), bad, "{ not json", ""]))).toEqual({ calls: [good], marks: [], malformed: 2 });
   });
 
   it("streams a 50 MB transcript, characters split between chunks included", async () => {
     const made = calls(T0, [100_000, 110_000, 120_000]);
     const filler = userLine("é€".repeat(1_250_000)); // 6.25 MB, in odd-sized characters
     const lines = [...Array.from({ length: 7 }, () => filler), ...made.map((one) => line(one, "é€".repeat(400_000)))];
-    expect(await readCalls(transcript(lines))).toEqual({ calls: made, malformed: 0 });
+    expect(await readCalls(transcript(lines))).toEqual({ calls: made, marks: [], malformed: 0 });
   });
 
   it("fails on a file it cannot open", async () => {

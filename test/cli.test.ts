@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { run } from "../src/cli/run.ts";
-import { calls, line, projects, runOn } from "./helpers.ts";
+import { calls, compaction, line, projects, runOn } from "./helpers.ts";
 
 /** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
@@ -13,6 +13,11 @@ const MINUTE = 60_000;
 /** A session's lines: the given contexts one minute apart, the last one a minute before now. */
 function session(ctxs: readonly number[], model?: string): string[] {
   return calls(NOW - ctxs.length * MINUTE, ctxs, model).map((one) => line(one));
+}
+
+/** That many automatic compactions from this context, an hour apart, the last an hour before now. */
+function compacted(count: number, before: number): string[] {
+  return Array.from({ length: count }, (_none, i) => compaction(NOW - (i + 1) * 60 * MINUTE, { id: String(i), before })).flat();
 }
 
 /** Three sessions: one worth compacting, one small, one past 500k whose trigger is unknown. */
@@ -54,7 +59,7 @@ describe("the table", () => {
     const { status, out, err } = await runOn(projects(THREE), NOW);
     expect(err).toBe("");
     expect(status).toBe(0);
-    expect(out).toBe(`Read: 3 transcripts, those changed in the last 7 days; the constants are learned from them alone.
+    expect(out).toBe(`Read: 3 transcripts, those changed in the last 7 days; the constants are learned from their compactions of those days.
 
 | session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |
 |---|---|---|---|---|---|---|
@@ -79,7 +84,7 @@ unknown: the automatic trigger past 500k was not learned (it takes 5 compactions
 
   it("counts the usage lines it could not use, when there are any", async () => {
     const { out } = await runOn(projects({ alpha: [...session([100_000]), '{"usage"', '{"usage"'] }), NOW);
-    expect(out).toContain("Skipped: 2 malformed usage lines.\n");
+    expect(out).toContain("Skipped: 2 malformed lines.\n");
   });
 });
 
@@ -109,24 +114,24 @@ describe("the JSON", () => {
   });
 
   it("gives the constants learned from this user's compactions", async () => {
-    // Six compactions at 300k down to 30k; each costs 0.05*300000 + 5*30000 + (10 + 0.05*29990 + 5*1000) = 171509.5
-    const root = projects({ alpha: session([300_000, 30_000, 300_000, 30_000, 300_000, 30_000, 300_000, 30_000, 300_000, 30_000, 300_000, 30_000]) });
+    // Six compactions at 300k; each costs 0.05*300000 + 5*37000 + (10 + 0.05*98990 + 5*1000) = 209959.5
+    const root = projects({ alpha: compacted(6, 300_000) });
     const { out } = await runOn(root, NOW, "--json");
     expect(JSON.parse(out)).toMatchObject({
       constants: {
         auto: { value: 300_000, source: "learned", samples: 6 },
         auto1m: { value: null, source: "unknown", samples: 0 },
-        after: { value: 30_000, source: "learned", samples: 6 },
-        cost: { value: 171_509.5, source: "learned", samples: 6 },
+        after: { value: 99_000, source: "learned", samples: 6 },
+        cost: { value: 209_959.5, source: "learned", samples: 6 },
       },
     });
   });
 
   it("learns the trigger past 500k, and then advises there", async () => {
-    const contexts = [800_000, 30_000, 800_000, 30_000, 800_000, 30_000, 800_000, 30_000, 800_000, 30_000, 795_000, 800_000];
-    const { out } = await runOn(projects({ alpha: session(contexts) }), NOW, "--json");
+    const lines = [...compacted(5, 800_000), ...session([795_000, 800_000])];
+    const { out } = await runOn(projects({ alpha: lines }), NOW, "--json");
     expect(JSON.parse(out)).toMatchObject({ constants: { auto1m: { value: 800_000, source: "learned", samples: 5 } }, sessions: [{ advice: "keep", callsToAuto: 0 }] });
-    expect((await runOn(projects({ alpha: session(contexts) }), NOW)).out).toContain("auto past 500k 800k (learned, 5 compactions)");
+    expect((await runOn(projects({ alpha: lines }), NOW)).out).toContain("auto past 500k 800k (learned, 5 compactions)");
   });
 });
 

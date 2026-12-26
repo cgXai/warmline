@@ -21,7 +21,7 @@ function live(contexts: readonly number[]): string[] {
 
 /** That many compactions, an hour apart, the first at the given time. */
 function several(count: number, from: number, planted: { readonly trigger?: "auto" | "manual"; readonly before?: number; readonly summary?: number } = {}, after?: number): string[] {
-  return Array.from({ length: count }, (_, i) => compaction(from + i * HOUR, { id: `${String(from)}-${String(i)}`, ...planted }, after)).flat();
+  return Array.from({ length: count }, (_none, i) => compaction(from + i * HOUR, { id: `${String(from)}-${String(i)}`, ...planted }, after)).flat();
 }
 
 describe("the automatic trigger of a session", () => {
@@ -29,6 +29,16 @@ describe("the automatic trigger of a session", () => {
     const old = [...calls(NOW - 14 * DAY, [590_000, 600_000]).map((one) => line(one)), markLine(NOW - 13 * DAY, { id: "wide", before: 600_000 })];
     const got = await report({ alpha: [...old, ...compaction(NOW - DAY, { id: "standard" }), ...live([199_000, 200_000])] });
     expect(got).toMatchObject({ sessions: [{ context: 200_000, callsToAuto: 167 }] });
+  });
+
+  it("just after a compaction, before any call, there is nothing to gain", async () => {
+    const got = await report({ alpha: [...live([209_000, 210_000]), markLine(NOW - 1000, { id: "just-now", trigger: "manual", before: 210_000 })] });
+    expect(got).toMatchObject({ sessions: [{ context: 210_000, growth: 0, callsSinceCompaction: 0, saving: 0, advice: "keep" }] });
+  });
+
+  it("ignores a compaction after now", async () => {
+    const got = await report({ alpha: [...live([199_000, 200_000]), markLine(NOW + 1000, { id: "later" })] });
+    expect(got).toMatchObject({ sessions: [{ callsSinceCompaction: 2, callsToAuto: 167 }] });
   });
 
   it("is unknown past 500k since the last compaction, with no 5 recent ones past it to learn from", async () => {
@@ -41,6 +51,11 @@ describe("what the constants are learned from", () => {
   it("no compaction older than the days asked, even in a transcript changed since", async () => {
     const got = await report({ alpha: [...several(6, NOW - 8 * DAY, { before: 300_000 }), ...live([100_000])] });
     expect(got).toMatchObject({ constants: { auto: { source: "default" }, after: { source: "default" } } });
+  });
+
+  it("those of the days asked, the first moment of them included", async () => {
+    const got = await report({ alpha: several(5, NOW - 7 * DAY, { before: 300_000 }) });
+    expect(got).toMatchObject({ constants: { auto: { value: 300_000, source: "learned", samples: 5 } } });
   });
 
   it("each compaction once, when a resumed session's transcript copies it", async () => {
