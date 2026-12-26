@@ -90,4 +90,8 @@ pnpm check      # types, lint, tests with 100 % coverage
 pnpm mutants    # mutation testing
 ```
 
+### Test notes
+
+- **The source scan** (`test/source.test.ts`) refuses any import or name in `src` that could reach the network, write a file or start a process. `pnpm test` runs it. The mutation run leaves it out (`vitest.mutants.config.ts`), because Stryker writes its own helper code into every module of `src`, and the scan rightly refuses that code. No mutant is counted as killed by the scan.
+
 Every fixture is synthetic. A test refuses any transcript, home path or session folder name in the tree.
