@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { calls, files, line, projects, runOn, userLine } from "./helpers.ts";
+import { calls, compaction, files, line, markLine, projects, runOn, userLine } from "./helpers.ts";
 
 /** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
@@ -34,6 +34,13 @@ describe("the privacy law", () => {
     expect(out.indexOf("session-2")).toBeGreaterThan(out.indexOf("session-1"));
     expect(out).toMatch(/session-1\D+310/);
     expect(out).toContain("clear at next boundary");
+  });
+
+  it.each([[[]], [["--json"]], [["--anonymise"]]])("nothing else a compaction mark holds is ever printed: %j", async (flags) => {
+    const marks = Array.from({ length: 5 }, (_, i) => compaction(NOW - (i + 2) * 3_600_000, { id: `${MARKER}-${String(i)}` }).with(1, markLine(NOW - (i + 2) * 3_600_000, { id: `${MARKER}-${String(i)}` }, MARKER))).flat();
+    const { status, out, err } = await runOn(projects({ alpha: [...marks, ...marked()] }), NOW, ...flags);
+    expect(status).toBe(0);
+    expect(out + err).not.toContain(MARKER);
   });
 
   it("the default table does show the folder name (what --anonymise is for)", async () => {

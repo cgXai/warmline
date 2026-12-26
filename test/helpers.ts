@@ -85,3 +85,25 @@ export function files(root: string, skip: readonly string[] = []): string[] {
     .filter((entry) => !skip.includes(entry.name))
     .flatMap((entry) => (entry.isDirectory() ? files(join(root, entry.name), skip) : [join(root, entry.name)]));
 }
+
+/** What a compaction mark says, as the tests plant it. */
+export interface Planted {
+  /** Its id. */
+  readonly id: string;
+  /** What started it. */
+  readonly trigger?: "auto" | "manual";
+  /** The context before it. */
+  readonly before?: number;
+  /** Claude Code's own size after it. */
+  readonly summary?: number | undefined;
+}
+
+/** The mark Claude Code writes in a transcript at a compaction, with a planted string in the fields the advisor must ignore. */
+export function markLine(at: number, { id, trigger = "auto", before = 367_000, summary = 37_000 }: Planted, content = "synthetic"): string {
+  return JSON.stringify({ type: "system", subtype: "compact_boundary", uuid: id, timestamp: new Date(at).toISOString(), content, compactMetadata: { trigger, preTokens: before, postTokens: summary, note: content } });
+}
+
+/** A compaction as a transcript shows it: the last call before, the mark, and a minute later the first call after. */
+export function compaction(at: number, planted: Planted, after = 99_000): string[] {
+  return [line(call(at - 60_000, planted.before ?? 367_000)), markLine(at, planted), line(call(at + 60_000, after))];
+}
