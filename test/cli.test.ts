@@ -1,0 +1,231 @@
+import { chmodSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { calls, line, projects, runOn } from "./helpers.ts";
+
+const NOW = Date.UTC(2026, 0, 1, 12);
+const MINUTE = 60_000;
+
+/** A session's lines: the given contexts one minute apart, the last one a minute before now. */
+function session(ctxs: readonly number[], model?: string): string[] {
+  return calls(NOW - ctxs.length * MINUTE, ctxs, model).map((one) => line(one));
+}
+
+/** Three sessions: one worth compacting, one small, one past 500k whose trigger is unknown. */
+const THREE = {
+  "project-small": session([100_000, 101_000]),
+  "project-large": session([198_000, 199_000, 200_000]),
+  "project-wide": session([590_000, 600_000]),
+};
+
+/** What the JSON output holds, as far as these tests read it. */
+interface Report {
+  /** One entry per session. */
+  readonly sessions: readonly { readonly session: string; readonly advice: string; readonly context: number; readonly saving: number | null }[];
+  /** What was read. */
+  readonly read: { readonly transcripts: number; readonly days: number };
+  /** The unusable usage lines. */
+  readonly malformed: number;
+}
+
+/** The JSON report of a run that must succeed. */
+async function report(root: string, ...flags: string[]): Promise<Report> {
+  const { status, out } = await runOn(root, NOW, "--json", ...flags);
+  expect(status).toBe(0);
+  const parsed: Report = JSON.parse(out);
+  return parsed;
+}
+
+describe("the table", () => {
+  it("shows each session, largest context first, labelled as estimates (golden)", async () => {
+    const { status, out, err } = await runOn(projects(THREE), NOW);
+    expect(err).toBe("");
+    expect(status).toBe(0);
+    expect(out).toBe(`Read: 3 transcripts, those changed in the last 7 days; the constants are learned from them alone.
+
+| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |
+|---|---|---|---|---|---|---|
+| project-wide | 600 | 10.00 | 2 | - | - | unknown |
+| project-large | 200 | 1.00 | 3 | 167 | 1.15 | compact now |
+| project-small | 101 | 1.00 | 2 | 266 | 0.64 | keep |
+
+ESTIMATE: saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6.
+Prices: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26.
+Constants: auto 367k (default, 290 compactions); auto past 500k unknown (0 compactions); after 36k (default, 290 compactions); cost 220k (default, 290 compactions).
+Defaults: medians measured on one machine over one week of December 2026.
+unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.
+`);
+  });
+
+  it("says so when no session is active", async () => {
+    const { status, out } = await runOn(projects({}), NOW);
+    expect(status).toBe(0);
+    expect(out).toContain("No session made a call in the last hour.\n");
+    expect((await runOn(projects(THREE), NOW)).out).not.toContain("No session");
+  });
+
+  it("counts the usage lines it could not use, when there are any", async () => {
+    const { out } = await runOn(projects({ alpha: [...session([100_000]), '{"usage"', '{"usage"'] }), NOW);
+    expect(out).toContain("Skipped: 2 malformed usage lines.\n");
+  });
+});
+
+describe("the JSON", () => {
+  it("holds the same fields, the constants with their sources, and the estimate label (golden)", async () => {
+    const { status, out } = await runOn(projects(THREE), NOW, "--json");
+    expect(status).toBe(0);
+    expect(out.endsWith("}\n")).toBe(true);
+    expect(JSON.parse(out)).toStrictEqual({
+      estimate: true,
+      formula: "saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6",
+      prices: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read: "2026-12-26" },
+      constants: {
+        auto: { value: 367_000, source: "default", samples: 290 },
+        auto1m: { value: null, source: "unknown", samples: 0 },
+        after: { value: 36_000, source: "default", samples: 290 },
+        cost: { value: 220_000, source: "default", samples: 290 },
+      },
+      read: { transcripts: 3, days: 7 },
+      malformed: 0,
+      sessions: [
+        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, advice: "unknown" },
+        { session: "project-large", context: 200_000, growth: 1000, callsSinceCompaction: 3, callsToAuto: 167, saving: 1_149_400, advice: "compact now" },
+        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: 644_500, advice: "keep" },
+      ],
+    });
+  });
+
+  it("gives the constants learned from this user's compactions", async () => {
+    // Six compactions at 300k down to 30k; each costs 0.05*300000 + 5*30000 + (10 + 0.05*29990 + 5*1000) = 171509.5
+    const root = projects({ alpha: session([300_000, 30_000, 300_000, 30_000, 300_000, 30_000, 300_000, 30_000, 300_000, 30_000, 300_000, 30_000]) });
+    const { out } = await runOn(root, NOW, "--json");
+    expect(JSON.parse(out)).toMatchObject({
+      constants: {
+        auto: { value: 300_000, source: "learned", samples: 6 },
+        auto1m: { value: null, source: "unknown", samples: 0 },
+        after: { value: 30_000, source: "learned", samples: 6 },
+        cost: { value: 171_509.5, source: "learned", samples: 6 },
+      },
+    });
+  });
+
+  it("learns the trigger past 500k, and then advises there", async () => {
+    const contexts = [800_000, 30_000, 800_000, 30_000, 800_000, 30_000, 800_000, 30_000, 800_000, 30_000, 795_000, 800_000];
+    const { out } = await runOn(projects({ alpha: session(contexts) }), NOW, "--json");
+    expect(JSON.parse(out)).toMatchObject({ constants: { auto1m: { value: 800_000, source: "learned", samples: 5 } }, sessions: [{ advice: "keep", callsToAuto: 0 }] });
+    expect((await runOn(projects({ alpha: session(contexts) }), NOW)).out).toContain("auto past 500k 800k (learned, 5 compactions)");
+  });
+});
+
+describe("which sessions", () => {
+  it("only those with a call in the last hour, the hour's edge included", async () => {
+    const at = (time: number): string[] => calls(time, [100_000]).map((one) => line(one));
+    const root = projects({ edge: at(NOW - 60 * MINUTE), old: at(NOW - 60 * MINUTE - 1), empty: [] });
+    expect((await report(root)).sessions.map((row) => row.session)).toEqual(["edge"]);
+  });
+
+  it("ignores the calls after now, and counts one at now", async () => {
+    const root = projects({ alpha: calls(NOW - MINUTE, [100_000, 101_000, 150_000]).map((one) => line(one)) });
+    expect((await report(root)).sessions[0]?.context).toBe(101_000);
+  });
+
+  it("tells apart the transcripts of one folder, the larger first", async () => {
+    const root = projects({ alpha: session([100_000]) });
+    writeFileSync(join(root, "alpha", "zeta.jsonl"), session([120_000]).join("\n"));
+    writeFileSync(join(root, "alpha", "eta.jsonl"), session([110_000]).join("\n"));
+    expect((await report(root)).sessions.map((row) => [row.session, row.context])).toEqual([["alpha", 120_000], ["alpha (2)", 110_000], ["alpha (3)", 100_000]]);
+  });
+
+  it("says unknown for a model with no published price", async () => {
+    expect((await report(projects({ alpha: session([198_000, 200_000], "claude-next-9") }))).sessions[0]).toMatchObject({ advice: "unknown", saving: null });
+  });
+
+  it("scales the saving by the model's own price", async () => {
+    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-sonnet-5-6") }))).sessions[0]?.saving).toBe(574_700);
+  });
+
+  it("prices Haiku 5.5 by the live context: over 100,000 tokens", async () => {
+    // factor 0.5/4, ratio 0.1: 0.125 * (0.1*164000*167 - 220000)
+    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-haiku-5-5") }))).sessions[0]?.saving).toBe(314_850);
+  });
+
+  it("reads only the transcripts changed in the last 7 days, or --learn-days", async () => {
+    const root = projects({ alpha: session([100_000]) });
+    const path = join(root, "alpha", "session.jsonl");
+    const days = (count: number): Date => new Date(NOW - count * 86_400_000);
+    utimesSync(path, days(7), days(7));
+    expect((await report(root)).sessions).toHaveLength(1);
+    utimesSync(path, days(8), days(8));
+    expect((await report(root)).sessions).toHaveLength(0);
+    expect((await report(root, "--learn-days", "8")).sessions).toHaveLength(1);
+    expect((await report(root)).read).toEqual({ transcripts: 0, days: 7 });
+    expect((await report(root, "--learn-days", "8")).read).toEqual({ transcripts: 1, days: 8 });
+    expect((await runOn(root, NOW, "--learn-days", "8")).out).toContain("Read: 1 transcripts, those changed in the last 8 days;");
+  });
+});
+
+describe("the flags", () => {
+  it("--now sets the clock, in seconds; --projects the folder", async () => {
+    const root = projects(THREE);
+    expect((await report(root, "--now", String(NOW / 1000 + 7200))).sessions).toEqual([]);
+    const { status, out } = await runOn(join(tmpdir(), "warmline-no-such-folder"), 0, "--projects", root, "--now", String(NOW / 1000));
+    expect(status).toBe(0);
+    expect(out).toContain("| project-large | 200 |");
+  });
+
+  it("--ended, repeatable, turns compact now into clear at next boundary for the session it names", async () => {
+    const root = projects({ alpha: session([199_000, 200_000]), beta: session([199_000, 200_000]), gamma: session([199_000, 200_000]) });
+    const got = await report(root, "--ended", "alpha", "--ended", "gamma");
+    expect(got.sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "compact now", "clear at next boundary"]);
+  });
+
+  it("--ended naming no active session is said, without the name, and changes nothing else", async () => {
+    const { status, err } = await runOn(projects(THREE), NOW, "--ended", "nobody", "--ended", "project-large");
+    expect(status).toBe(0);
+    expect(err).toBe("warmline: 1 --ended name matched no active session\n");
+  });
+
+  it("--min and --floor move the thresholds, in tokens", async () => {
+    const root = projects({ alpha: session([199_000, 200_000]) });
+    expect((await report(root, "--min", "1149400")).sessions[0]?.advice).toBe("compact now");
+    expect((await report(root, "--min", "1149401")).sessions[0]?.advice).toBe("keep");
+    expect((await report(root, "--floor", "200001")).sessions[0]?.advice).toBe("keep");
+    expect((await report(projects({ alpha: session([99_000, 100_000]) }), "--floor", "0", "--min", "0")).sessions[0]?.advice).toBe("compact now");
+  });
+
+  it("--help prints the usage", async () => {
+    const { status, out } = await runOn(join(tmpdir(), "warmline-no-such-folder"), NOW, "--help");
+    expect(status).toBe(0);
+    expect(out).toBe(`Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS] [--floor TOKENS]
+                [--learn-days DAYS] [--anonymise] [--json] [--help]
+Estimates, for each Claude Code session with a call in the last hour, whether compacting it now would save tokens.
+It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
+`);
+  });
+
+  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--floor=-1"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
+    const { status, out, err } = await runOn(projects({}), NOW, ...flags);
+    expect(status).toBe(64);
+    expect(out).toBe("");
+    expect(err).toMatch(/^warmline: .+\nUsage: warmline /);
+  });
+
+  it("names the flag whose value is no number", async () => {
+    expect((await runOn(projects({}), NOW, "--min", "lots")).err).toContain("warmline: --min takes a number, 0 or more\n");
+  });
+});
+
+describe("unreadable input", () => {
+  it("exits 2 and names the missing folder", async () => {
+    const root = join(tmpdir(), "warmline-no-such-folder");
+    expect(await runOn(root, NOW)).toEqual({ status: 2, out: "", err: `warmline: cannot read ${root} (ENOENT)\n` });
+  });
+
+  it("exits 2 and names the transcript it cannot open", async () => {
+    const root = projects({ alpha: session([100_000]) });
+    const path = join(root, "alpha", "session.jsonl");
+    chmodSync(path, 0o000);
+    expect(await runOn(root, NOW)).toEqual({ status: 2, out: "", err: `warmline: cannot read ${path} (EACCES)\n` });
+  });
+});

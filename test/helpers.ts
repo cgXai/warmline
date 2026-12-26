@@ -1,0 +1,80 @@
+/** Synthetic transcripts: usage-only assistant lines, never copied from a real transcript. */
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { run } from "../src/cli/run.ts";
+import type { Call } from "../src/segment.ts";
+
+/** A call with a given context, all of it read from the cache but a small uncached part. */
+export function call(at: number, ctx: number, model = "claude-opus-5-6", output = 1000): Call {
+  return { at, model, usage: { input: 10, cacheRead: ctx - 10, cacheWrite5m: 0, cacheWrite1h: 0, output } };
+}
+
+/** Calls one minute apart with the given contexts, starting at t0. */
+export function calls(t0: number, ctxs: readonly number[], model = "claude-opus-5-6"): Call[] {
+  return ctxs.map((ctx, i) => call(t0 + i * 60_000, ctx, model));
+}
+
+/** One assistant line as Claude Code writes it, with a planted content string and the fields the advisor must ignore. */
+export function line(made: Call, content = "synthetic", id?: string): string {
+  return JSON.stringify({
+    type: "assistant",
+    timestamp: new Date(made.at).toISOString(),
+    cwd: "/synthetic/cwd",
+    sessionId: "00000000-0000-0000-0000-000000000000",
+    message: {
+      id,
+      model: made.model,
+      role: "assistant",
+      content: [{ type: "text", text: content }],
+      usage: {
+        input_tokens: made.usage.input,
+        cache_read_input_tokens: made.usage.cacheRead,
+        cache_creation_input_tokens: made.usage.cacheWrite5m + made.usage.cacheWrite1h,
+        cache_creation: { ephemeral_5m_input_tokens: made.usage.cacheWrite5m, ephemeral_1h_input_tokens: made.usage.cacheWrite1h },
+        output_tokens: made.usage.output,
+      },
+    },
+  });
+}
+
+/** A user line, which carries no usage. */
+export function userLine(content = "synthetic"): string {
+  return JSON.stringify({ type: "user", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content } });
+}
+
+/** A fresh projects folder holding the given session folders, each with one transcript of the given lines. */
+export function projects(sessions: Readonly<Record<string, readonly string[]>>): string {
+  const root = mkdtempSync(join(tmpdir(), "warmline-test-"));
+  for (const [folder, lines] of Object.entries(sessions)) {
+    mkdirSync(join(root, folder), { recursive: true });
+    writeFileSync(join(root, folder, "session.jsonl"), lines.map((text) => text + "\n").join(""));
+  }
+  return root;
+}
+
+/** What a run gave: its exit status and everything it printed. */
+export interface Printed {
+  /** The exit status. */
+  readonly status: number;
+  /** Standard output. */
+  readonly out: string;
+  /** Standard error. */
+  readonly err: string;
+}
+
+/** Runs the command on a projects folder at a given time, and gathers what it prints. */
+export async function runOn(root: string, now: number, ...argv: string[]): Promise<Printed> {
+  let [out, err] = ["", ""];
+  const status = await run(argv, {
+    now,
+    projects: root,
+    out: (text) => {
+      out += text;
+    },
+    err: (text) => {
+      err += text;
+    },
+  });
+  return { status, out, err };
+}
