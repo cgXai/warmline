@@ -1,8 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { calls, line, projects, runOn, userLine } from "./helpers.ts";
-import { violations } from "./scan.ts";
+import { calls, files, line, projects, runOn, userLine } from "./helpers.ts";
 
 /** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
@@ -14,13 +13,6 @@ const REPO = join(import.meta.dirname, "..");
 /** The assistant lines of an active session, the marker in every content. */
 function marked(model?: string): string[] {
   return [userLine(MARKER), ...calls(NOW - 120_000, [199_000, 200_000], model).map((one, i) => line(one, MARKER, `${MARKER}-${String(i)}`)), userLine(MARKER), `{"usage" ${MARKER}`];
-}
-
-/** Every file under a folder, by path, leaving out the given names. */
-function files(root: string, skip: readonly string[] = []): string[] {
-  return readdirSync(root, { withFileTypes: true })
-    .filter((entry) => !skip.includes(entry.name))
-    .flatMap((entry) => (entry.isDirectory() ? files(join(root, entry.name), skip) : [join(root, entry.name)]));
 }
 
 describe("the privacy law", () => {
@@ -66,41 +58,6 @@ describe("read-only and local", () => {
     await runOn(root, NOW);
     await runOn(root, NOW, "--json");
     expect(picture()).toEqual(before);
-  });
-
-  it("imports only what reads: no module of src reaches the network, writes a file or starts a process", () => {
-    const sources = files(join(REPO, "src"));
-    expect(sources.length).toBeGreaterThan(5);
-    expect(sources.flatMap((path) => violations(readFileSync(path, "utf8")).map((what) => `${path}: ${what}`))).toEqual([]);
-  });
-
-  it.each([
-    'import { request } from "node:http";',
-    'import https from "node:https";',
-    'import "node:net";',
-    'export { connect } from "node:tls";',
-    'import { createSocket } from "dgram";',
-    'import { fetch } from "undici";',
-    'import { execFile } from "node:child_process";',
-    'import { writeFile } from "node:fs/promises";',
-    'import { createReadStream as read, appendFileSync } from "node:fs";',
-    'import { rmSync as stat } from "node:fs";',
-    'import * as fs from "node:fs";',
-    'import fs from "node:fs";',
-    'export * from "node:fs";',
-    'const fs = await import("node:fs");',
-    'const fs = require("node:fs");',
-    'const fs = process.getBuiltinModule("fs");',
-    'await fetch("https://example.org");',
-    'new WebSocket("wss://example.org");',
-    'globalThis["fet" + "ch"]("https://example.org");',
-    'createReadStream(path, { flags: "w" });',
-  ])("the scan catches a planted %s", (planted) => {
-    expect(violations(planted)).not.toEqual([]);
-  });
-
-  it("the scan lets the reading imports pass", () => {
-    expect(violations('import { createReadStream } from "node:fs";\nimport { readdir, stat } from "node:fs/promises";\nimport { join } from "node:path";\nimport type { Call } from "./segment.ts";')).toEqual([]);
   });
 });
 

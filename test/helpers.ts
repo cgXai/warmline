@@ -1,5 +1,5 @@
 /** Synthetic transcripts: usage-only assistant lines, never copied from a real transcript. */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/cli/run.ts";
@@ -77,4 +77,11 @@ export async function runOn(root: string, now: number, ...argv: string[]): Promi
     },
   });
   return { status, out, err };
+}
+
+/** Every file under a folder, by path, leaving out the given names. */
+export function files(root: string, skip: readonly string[] = []): string[] {
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => !skip.includes(entry.name))
+    .flatMap((entry) => (entry.isDirectory() ? files(join(root, entry.name), skip) : [join(root, entry.name)]));
 }

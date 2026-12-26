@@ -7,7 +7,7 @@
   "tsconfigFile": "tsconfig.json",
   "concurrency": 2,
   "vitest": {
-    "configFile": "vitest.config.ts",
+    "configFile": "vitest.mutants.config.ts",
     "pool": "forks"
   },
   "mutate": [
