@@ -67,7 +67,7 @@ class Unreadable extends Error {
   readonly code: string;
 
   constructor(path: string, cause: unknown) {
-    super("unreadable");
+    super();
     this.path = path;
     this.code = codeOf(cause);
   }
@@ -258,7 +258,7 @@ async function print(asked: Flags, io: Io): Promise<number> {
     return rowOf(one, asked.anonymise ? `session-${String(i + 1)}` : name, asked.ended.includes(name), known, asked);
   });
   const unmatched = asked.ended.filter((name) => !names.includes(name)).length;
-  if (unmatched > 0) io.err(`warmline: ${String(unmatched)} --ended name matched no active session\n`);
+  if (unmatched > 0) io.err(`warmline: --ended names that match no active session: ${String(unmatched)}\n`);
   io.out(asked.json ? jsonOf(rows, known, read) : tableOf(rows, known, read));
   return 0;
 }

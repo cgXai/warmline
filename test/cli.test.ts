@@ -193,9 +193,9 @@ describe("the flags", () => {
   });
 
   it("--ended naming no active session is said, without the name, and changes nothing else", async () => {
-    const { status, err } = await runOn(projects(THREE), NOW, "--ended", "nobody", "--ended", "project-large");
+    const { status, err } = await runOn(projects(THREE), NOW, "--ended", "nobody", "--ended", "project-large", "--ended", "no-one");
     expect(status).toBe(0);
-    expect(err).toBe("warmline: 1 --ended name matched no active session\n");
+    expect(err).toBe("warmline: --ended names that match no active session: 2\n");
   });
 
   it("--min and --floor move the thresholds, in tokens", async () => {
@@ -216,7 +216,7 @@ It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
 `);
   });
 
-  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--floor=-1"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
+  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--min", " "]], [["--floor=-1"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
     const { status, out, err } = await runOn(projects({}), NOW, ...flags);
     expect(status).toBe(64);
     expect(out).toBe("");

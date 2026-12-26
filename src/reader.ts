@@ -34,7 +34,8 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 
 /** A token count: zero when absent, NaN when it is not one. */
 function countOf(value: unknown): number {
-  return typeof value === "number" && value >= 0 ? value : (value ?? 0) === 0 ? 0 : NaN;
+  const count = value ?? 0;
+  return typeof count === "number" && count >= 0 ? count : NaN;
 }
 
 /** The main-thread transcripts under a projects folder: the .jsonl files directly inside its folders (subagents' lie deeper). */

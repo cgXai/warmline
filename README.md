@@ -26,7 +26,7 @@ The default `--min` is high on purpose: a compaction can lose details and constr
 | Option | Meaning |
 |---|---|
 | `--projects DIR` | the transcripts' folder (default `~/.claude/projects`) |
-| `--ended SESSION` | this session's task has ended; repeatable; the name is the one the table shows |
+| `--ended SESSION` | this session's task has ended; repeatable; the name is the one the table shows without `--anonymise` |
 | `--min TOKENS`, `--floor TOKENS` | the thresholds above |
 | `--learn-days DAYS` | read the transcripts changed in the last DAYS days (default 7) |
 | `--anonymise` | print no folder name, path or model |

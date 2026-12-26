@@ -40,6 +40,10 @@ describe("one parsed line", () => {
     expect(callOf(raw({ cache_creation_input_tokens: 30, cache_creation: { ephemeral_1h_input_tokens: 10 } }))).toMatchObject({ usage: { cacheWrite5m: 20, cacheWrite1h: 10 } });
   });
 
+  it("takes the 5-minute writes from the split when it is there, whatever the total says", () => {
+    expect(entryOf(raw({ cache_creation_input_tokens: 99, cache_creation: { ephemeral_5m_input_tokens: 3 } }))).toMatchObject({ call: { usage: { cacheWrite5m: 3 } } });
+  });
+
   it("reads an absent or null count as zero", () => {
     expect(callOf(raw({ input_tokens: null, output_tokens: 7 }))).toEqual({ at: T0, model: "m", usage: { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 7 } });
   });
@@ -90,6 +94,12 @@ describe("one transcript", () => {
   it("counts a message once, however many lines repeat its id", async () => {
     const [first, second] = [call(T0, 100_000), call(T0 + 60_000, 110_000)];
     expect(await readCalls(transcript([line(first, "x", "a"), line(first, "y", "a"), line(second, "x", "b"), line(first, "z", "a")]))).toEqual({ calls: [first, second], malformed: 0 });
+  });
+
+  it("knows a repeated id whose characters fall across two chunks of the file", async () => {
+    // 3-byte characters, long enough to cross several 64 KiB boundaries, which cannot all fall between two characters.
+    const [made, id] = [call(T0, 100_000), "€".repeat(60_000)];
+    expect((await readCalls(transcript([line(made, "x", id), line(made, "y", id)]))).calls).toEqual([made]);
   });
 
   it("keeps the copy with the most tokens, whichever comes first (a resumed session can hold a zeroed copy)", async () => {
