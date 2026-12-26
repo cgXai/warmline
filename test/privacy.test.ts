@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 import { calls, line, projects, runOn, userLine } from "./helpers.ts";
 import { violations } from "./scan.ts";
 
+/** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
+/** What must never be printed. */
 const MARKER = "PLANTED-MARKER";
+/** The package's folder. */
 const REPO = join(import.meta.dirname, "..");
 
 /** The assistant lines of an active session, the marker in every content. */

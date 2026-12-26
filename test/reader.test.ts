@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { callOf, listTranscripts, readCalls } from "../src/reader.ts";
 import { call, calls, line, projects, userLine } from "./helpers.ts";
 
+/** When the synthetic calls start. */
 const T0 = Date.UTC(2026, 0, 1);
 
 /** The path of a one-session projects folder's transcript. */

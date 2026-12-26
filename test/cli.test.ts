@@ -2,9 +2,12 @@ import { chmodSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { run } from "../src/cli/run.ts";
 import { calls, line, projects, runOn } from "./helpers.ts";
 
+/** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
+/** A minute, milliseconds. */
 const MINUTE = 60_000;
 
 /** A session's lines: the given contexts one minute apart, the last one a minute before now. */
@@ -29,11 +32,20 @@ interface Report {
   readonly malformed: number;
 }
 
-/** The JSON report of a run that must succeed. */
+/** Whether a parsed output is a report: these tests check its rows. */
+function isReport(value: unknown): value is Report {
+  return typeof value === "object" && value !== null && "sessions" in value && "read" in value;
+}
+
+/**
+ * The JSON report of a run that must succeed.
+ * @throws {Error} when the output is no report
+ */
 async function report(root: string, ...flags: string[]): Promise<Report> {
   const { status, out } = await runOn(root, NOW, "--json", ...flags);
   expect(status).toBe(0);
-  const parsed: Report = JSON.parse(out);
+  const parsed: unknown = JSON.parse(out);
+  if (!isReport(parsed)) throw new Error("not a report");
   return parsed;
 }
 
@@ -217,6 +229,11 @@ It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
 });
 
 describe("unreadable input", () => {
+  it("does not take any other failure for one", async () => {
+    const io = { now: NOW, projects: projects({}), out: (): never => { throw new Error("closed pipe"); }, err: (): void => undefined };
+    await expect(run([], io)).rejects.toThrow("closed pipe");
+  });
+
   it("exits 2 and names the missing folder", async () => {
     const root = join(tmpdir(), "warmline-no-such-folder");
     expect(await runOn(root, NOW)).toEqual({ status: 2, out: "", err: `warmline: cannot read ${root} (ENOENT)\n` });

@@ -1,5 +1,14 @@
 /** The command line: parses the flags, reads the transcripts, prints the table or the JSON. */
 
+import { parseArgs } from "node:util";
+import { codeOf, messageOf } from "../errors.ts";
+import { FLOOR, MIN, advise } from "../model.ts";
+import type { Advice, Constants } from "../model.ts";
+import { PRICE_SOURCE, factorOf, priceOf } from "../prices.ts";
+import { listTranscripts, readCalls } from "../reader.ts";
+import { compactionsOf, isWindow1m, learn, segmentOf } from "../segment.ts";
+import type { Call, Compaction, Segment } from "../segment.ts";
+
 /** What the command needs from the outside world, so that every test controls it. */
 export interface Io {
   /** The clock, milliseconds since the epoch. */
@@ -12,7 +21,267 @@ export interface Io {
   readonly err: (text: string) => void;
 }
 
+/** The usage text. */
+const USAGE = `Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS] [--floor TOKENS]
+                [--learn-days DAYS] [--anonymise] [--json] [--help]
+Estimates, for each Claude Code session with a call in the last hour, whether compacting it now would save tokens.
+It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
+`;
+
+/** The estimate's formula, printed with every estimate. */
+const FORMULA = "saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6";
+
+/** A session is active for an hour after its last call. */
+const ACTIVE_MS = 3_600_000;
+
+/** A day, milliseconds. */
+const DAY_MS = 86_400_000;
+
+/** The flags, parsed. */
+interface Flags {
+  /** The projects folder. */
+  readonly projects: string;
+  /** The clock, milliseconds since the epoch. */
+  readonly now: number;
+  /** The sessions whose task has ended. */
+  readonly ended: readonly string[];
+  /** The least saving worth a compaction. */
+  readonly min: number;
+  /** The least context worth one. */
+  readonly floor: number;
+  /** How many days of transcripts the constants are learned from. */
+  readonly learnDays: number;
+  /** Whether names and paths are hidden. */
+  readonly anonymise: boolean;
+  /** Whether to print JSON. */
+  readonly json: boolean;
+  /** Whether to print the usage only. */
+  readonly help: boolean;
+}
+
+/** An input that could not be read. */
+class Unreadable extends Error {
+  /** The path. */
+  readonly path: string;
+  /** The system's error code. */
+  readonly code: string;
+
+  constructor(path: string, cause: unknown) {
+    super("unreadable");
+    this.path = path;
+    this.code = codeOf(cause);
+  }
+}
+
+/** One session, as both outputs show it. */
+interface Row {
+  /** Its folder name, or session-n. */
+  readonly session: string;
+  /** The live context, tokens. */
+  readonly context: number;
+  /** Context added per call. */
+  readonly growth: number;
+  /** Calls since its last compaction. */
+  readonly callsSinceCompaction: number;
+  /** Calls left before the automatic compaction, or null when unknown. */
+  readonly callsToAuto: number | null;
+  /** The estimated saving, or null when unknown. */
+  readonly saving: number | null;
+  /** The advice. */
+  readonly advice: Advice;
+}
+
+/**
+ * Parses the flags.
+ * @throws {Error} on an unknown flag or a value that is no number
+ */
+function flagsOf(argv: readonly string[], io: Io): Flags {
+  const text = { type: "string" } as const;
+  const yes = { type: "boolean", default: false } as const;
+  const { values } = parseArgs({
+    args: [...argv],
+    options: { projects: text, now: text, ended: { type: "string", multiple: true, default: [] }, min: text, floor: text, "learn-days": text, anonymise: yes, json: yes, help: yes },
+  });
+  const number = (name: "now" | "min" | "floor" | "learn-days", fallback: number): number => {
+    const given = values[name];
+    if (given === undefined) return fallback;
+    const value = given.trim() === "" ? NaN : Number(given);
+    if (!Number.isFinite(value) || value < 0) throw new Error(`--${name} takes a number, 0 or more`);
+    return value;
+  };
+  return {
+    projects: values.projects ?? io.projects,
+    now: number("now", io.now / 1000) * 1000,
+    ended: values.ended,
+    min: number("min", MIN),
+    floor: number("floor", FLOOR),
+    learnDays: number("learn-days", 7),
+    anonymise: values.anonymise,
+    json: values.json,
+    help: values.help,
+  };
+}
+
+/**
+ * Waits for a read of that path; its failure names the path.
+ * @throws {Unreadable} when the read fails
+ */
+async function reading<T>(path: string, read: Promise<T>): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    throw new Unreadable(path, error);
+  }
+}
+
+/** An active session: its folder and its calls. */
+interface Active {
+  /** The folder's name. */
+  readonly folder: string;
+  /** Its calls, oldest first. */
+  readonly calls: readonly Call[];
+  /** The calls since its last compaction. */
+  readonly segment: Segment;
+  /** The model of its last call. */
+  readonly model: string;
+}
+
+/** What was read. */
+interface Read {
+  /** How many transcripts. */
+  readonly transcripts: number;
+  /** Changed in the last how many days. */
+  readonly days: number;
+  /** The unusable usage lines. */
+  readonly malformed: number;
+}
+
+/** What the transcripts gave. */
+interface Gathered {
+  /** The active sessions, largest context first. */
+  readonly active: readonly Active[];
+  /** The constants. */
+  readonly known: Constants;
+  /** What was read. */
+  readonly read: Read;
+}
+
+/** Reads the recent transcripts: the active sessions, and the constants all of them teach. */
+async function gather(flags: Flags): Promise<Gathered> {
+  const active: Active[] = [];
+  const compactions: Compaction[] = [];
+  let malformed = 0;
+  const listed = await reading(flags.projects, listTranscripts(flags.projects));
+  const recent = listed.filter(({ modified }) => modified >= flags.now - flags.learnDays * DAY_MS);
+  for (const { folder, path } of recent) {
+    const found = await reading(path, readCalls(path));
+    malformed += found.malformed;
+    const calls = found.calls.filter(({ at }) => at <= flags.now);
+    compactions.push(...compactionsOf(calls));
+    const [last, segment] = [calls.at(-1), segmentOf(calls)];
+    if (last !== undefined && segment !== undefined && last.at >= flags.now - ACTIVE_MS) active.push({ folder, calls, segment, model: last.model });
+  }
+  return { active: active.sort((left, right) => right.segment.ctx - left.segment.ctx), known: learn(compactions), read: { transcripts: recent.length, days: flags.learnDays, malformed } };
+}
+
+/** The active sessions' names: the folder's, numbered from its second transcript on. */
+function namesOf(active: readonly Active[]): string[] {
+  const seen = new Map<string, number>();
+  return active.map(({ folder }) => {
+    const count = (seen.get(folder) ?? 0) + 1;
+    seen.set(folder, count);
+    return count === 1 ? folder : `${folder} (${String(count)})`;
+  });
+}
+
+/** One session's row. */
+function rowOf(one: Active, session: string, ended: boolean, known: Constants, flags: Flags): Row {
+  const { ctx, growth, calls } = one.segment;
+  const price = priceOf(one.model, ctx);
+  const { advice, estimate } =
+    price === undefined
+      ? { advice: "unknown" as const, estimate: undefined }
+      : advise({ ctx, growth, window1m: isWindow1m(one.calls), cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, flags.min, flags.floor);
+  return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, advice };
+}
+
+/** The JSON output. */
+function jsonOf(rows: readonly Row[], known: Constants, read: Read): string {
+  const { auto, autoSource, autoSamples, auto1m, auto1mSamples, post, cost, source, samples } = known;
+  const constants = {
+    auto: { value: auto, source: autoSource, samples: autoSamples },
+    auto1m: { value: auto1m ?? null, source: auto1m === undefined ? "unknown" : "learned", samples: auto1mSamples },
+    after: { value: post, source, samples },
+    cost: { value: cost, source, samples },
+  };
+  return `${JSON.stringify({ estimate: true, formula: FORMULA, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, sessions: rows }, null, 2)}\n`;
+}
+
+/** Tokens in thousands. */
+function thousands(tokens: number): string {
+  return (tokens / 1000).toFixed(0);
+}
+
+/** The table output. */
+function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
+  const lines = rows.map((row) => {
+    const saving = row.saving === null ? "-" : (row.saving / 1e6).toFixed(2);
+    return `| ${row.session} | ${thousands(row.context)} | ${(row.growth / 1000).toFixed(2)} | ${String(row.callsSinceCompaction)} | ${String(row.callsToAuto ?? "-")} | ${saving} | ${row.advice} |`;
+  });
+  const from = (source: string, samples: number): string => `(${source}, ${String(samples)} compactions)`;
+  const wide = known.auto1m === undefined ? `unknown (${String(known.auto1mSamples)} compactions)` : `${thousands(known.auto1m)}k ${from("learned", known.auto1mSamples)}`;
+  const shared = from(known.source, known.samples);
+  return [
+    `Read: ${String(read.transcripts)} transcripts, those changed in the last ${String(read.days)} days; the constants are learned from them alone.`,
+    "",
+    "| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |",
+    "|---|---|---|---|---|---|---|",
+    ...lines,
+    "",
+    ...(rows.length === 0 ? ["No session made a call in the last hour."] : []),
+    `ESTIMATE: ${FORMULA}.`,
+    `Prices: ${PRICE_SOURCE.url}, read ${PRICE_SOURCE.read}.`,
+    `Constants: auto ${thousands(known.auto)}k ${from(known.autoSource, known.autoSamples)}; auto past 500k ${wide}; after ${thousands(known.post)}k ${shared}; cost ${thousands(known.cost)}k ${shared}.`,
+    "Defaults: medians measured on one machine over one week of December 2026.",
+    "unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.",
+    ...(read.malformed === 0 ? [] : [`Skipped: ${String(read.malformed)} malformed usage lines.`]),
+    "",
+  ].join("\n");
+}
+
+/** Advises, once the flags are known. */
+async function advice(flags: Flags, io: Io): Promise<number> {
+  const { active, known, read } = await gather(flags);
+  const names = namesOf(active);
+  const rows = active.map((one, i) => {
+    const name = String(names[i]);
+    return rowOf(one, flags.anonymise ? `session-${String(i + 1)}` : name, flags.ended.includes(name), known, flags);
+  });
+  const unmatched = flags.ended.filter((name) => !names.includes(name)).length;
+  if (unmatched > 0) io.err(`warmline: ${String(unmatched)} --ended name matched no active session\n`);
+  io.out(flags.json ? jsonOf(rows, known, read) : tableOf(rows, known, read));
+  return 0;
+}
+
 /** Runs the command; resolves to its exit status (0 advice given, 2 unreadable input, 64 bad usage). */
-export function run(_argv: readonly string[], _io: Io): Promise<number> {
-  return Promise.reject(new Error("not implemented"));
+export async function run(argv: readonly string[], io: Io): Promise<number> {
+  let flags: Flags;
+  try {
+    flags = flagsOf(argv, io);
+  } catch (error) {
+    io.err(`warmline: ${messageOf(error)}\n${USAGE}`);
+    return 64;
+  }
+  if (flags.help) {
+    io.out(USAGE);
+    return 0;
+  }
+  try {
+    return await advice(flags, io);
+  } catch (error) {
+    if (!(error instanceof Unreadable)) throw error;
+    const what = flags.anonymise ? "a transcript or folder, its path hidden by --anonymise" : error.path;
+    io.err(`warmline: cannot read ${what} (${error.code})\n`);
+    return 2;
+  }
 }
