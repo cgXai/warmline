@@ -93,5 +93,19 @@ pnpm mutants    # mutation testing
 ### Test notes
 
 - **The source scan** (`test/source.test.ts`) refuses any import or name in `src` that could reach the network, write a file or start a process. `pnpm test` runs it. The mutation run leaves it out (`vitest.mutants.config.ts`), because Stryker writes its own helper code into every module of `src`, and the scan rightly refuses that code. No mutant is counted as killed by the scan.
+- **Mutation testing** changes one small thing at a time in `src` and expects a test to fail. Many of these changes do not compile under the strict types. They say nothing about the tests, so read that column before the last one. The proof for `src/errors.ts` is thin: one change was really tested.
+
+  | File | Changes | Did not compile | Caught by a test | Survived |
+  |---|---|---|---|---|
+  | `src/errors.ts` | 7 | 6 | 1 | 0 |
+  | `src/model.ts` | 45 | 21 | 24 | 0 |
+  | `src/prices.ts` | 61 | 35 | 26 | 0 |
+  | `src/segment.ts` | 130 | 61 | 69 | 0 |
+  | `src/reader.ts` | 150 | 70 | 80 | 0 |
+  | `src/cli/run.ts` | 191 | 73 | 118 | 0 |
+
+  Nine changes survived the first runs. Six showed a missing test, now written; three changed nothing a user could see, and that code was simplified. `src/cli/bin.ts`, which only connects the real clock, folder and output, is left out of both mutation testing and coverage.
+- **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.
+- **The privacy tests were tried once on two planted leaks**: message contents printed in the session column, and `--anonymise` printing the folder name. They failed on both, and passed on the untouched code.
 
 Every fixture is synthetic. A test refuses any transcript, home path or session folder name in the tree.

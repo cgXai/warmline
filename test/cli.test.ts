@@ -192,7 +192,7 @@ describe("the flags", () => {
     expect(got.sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "compact now", "clear at next boundary"]);
   });
 
-  it("--ended naming no active session is said, without the name, and changes nothing else", async () => {
+  it("--ended naming no active session is counted without the name: two unmatched and one matched, so that counting the wrong ones shows", async () => {
     const { status, err } = await runOn(projects(THREE), NOW, "--ended", "nobody", "--ended", "project-large", "--ended", "no-one");
     expect(status).toBe(0);
     expect(err).toBe("warmline: --ended names that match no active session: 2\n");
