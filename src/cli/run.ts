@@ -250,7 +250,7 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
     `ESTIMATE: ${FORMULA}.`,
     `Prices: ${PRICE_SOURCE.url}, read ${PRICE_SOURCE.read}.`,
     `Constants: auto ${thousands(known.auto)}k ${from(known.autoSource, known.autoSamples)}; auto past 500k ${wide}; after ${thousands(known.post)}k ${shared}; cost ${thousands(known.cost)}k ${shared}.`,
-    "Defaults: medians measured on one machine over one week of December 2026.",
+    "Defaults: one user's medians over 7 days, measured 2026-12-26, for a user with no history yet: not universal.",
     "unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.",
     ...(read.malformed === 0 ? [] : [`Skipped: ${String(read.malformed)} malformed lines.`]),
     "",

@@ -168,7 +168,7 @@ describe("learning the constants", () => {
 
   it("keeps the default standard trigger when the standard compactions are under 5", () => {
     const big = [drop(900_000, 40_000), drop(910_000, 40_000), drop(920_000, 40_000), drop(930_000, 40_000), drop(940_000, 40_000)];
-    expect(learn(big)).toMatchObject({ auto: DEFAULTS.auto, autoSource: "default", autoSamples: 290, auto1m: 920_000, source: "learned", samples: 5 });
+    expect(learn(big)).toMatchObject({ auto: DEFAULTS.auto, autoSource: "default", autoSamples: 628, auto1m: 920_000, source: "learned", samples: 5 });
   });
 
   it("puts a compaction at exactly 500k with the standard ones", () => {

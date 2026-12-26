@@ -2,7 +2,7 @@
 
 **Status: pre-alpha, not published.** warmline is a command-line tool for Claude Code users. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
-> **Do not rely on the advice yet.** A first run on real transcripts showed wrong advice. The rules have since changed, but no second real run has checked them, and the defaults still come from the older measurement.
+> **Expect `keep` almost always.** On one user's 22 active sessions (2026-12-26), warmline said `keep` for all of them. With the default constants and `--min`, on Opus 5.6, `compact now` takes a context that grows by less than about 650 tokens per call; the 16 that were past 100,000 tokens grew by about 1,260 (median).
 
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
 
@@ -68,9 +68,11 @@ With fewer than 5 compactions, it uses these defaults and says so:
 
 | Constant | Default | Source |
 |---|---|---|
-| auto | 367,000 tokens | median of 290 automatic compactions, one machine, one week of December 2026 |
-| after | 36,000 tokens | the same |
-| cost | 220,000 tokens | the same |
+| auto | 367,000 tokens | median of 628 automatic compactions |
+| after | 100,000 tokens | median of 627 compactions |
+| cost | 370,000 tokens | the same |
+
+These are **one user's medians over 7 days**, measured with warmline itself on 2026-12-26 and rounded to a thousand. They are a starting point for a user with no history, not universal values. What warmline learns from your own compactions always comes first.
 
 The learned cost of one compaction is itself an estimate. The transcript holds neither the call that writes the summary nor the summary's length. warmline counts one cache read of the old context, the summary as output tokens, and the first call after it. For the summary's length it takes Claude Code's own size after the compaction, which is an **upper bound**: the real cost is probably lower, so the advice leans towards `keep`.
 
@@ -79,7 +81,6 @@ The learned cost of one compaction is itself an estimate. The transcript holds n
 - **Contexts past 500,000 tokens.** A session counts as a 1M-window one when its context passed 500,000 at its last automatic compaction, or since. The automatic trigger there is learned separately, from at least 5 such compactions. Until then the advice is `unknown`. A session that has never compacted and is still under 500,000 is treated as a standard one, even if its window is larger.
 - **No marks, no learning.** Without Claude Code's compaction marks (an older version, for example), warmline uses the defaults. A drop in context alone is not counted as a compaction.
 - **Just after a compaction**, before the next call, the table still shows the old context, with 0 calls since the compaction and the advice `keep`.
-- **The defaults are one machine's medians.** Yours can differ.
 - **Growth is an average** since the last compaction. The next calls can be larger or smaller.
 - **Quality is not estimated.** warmline counts tokens only; what a compaction loses is yours to judge.
 
@@ -102,12 +103,12 @@ pnpm mutants    # mutation testing
   | `src/errors.ts` | 7 | 6 | 1 | 0 |
   | `src/model.ts` | 45 | 21 | 24 | 0 |
   | `src/prices.ts` | 61 | 35 | 26 | 0 |
-  | `src/segment.ts` | 130 | 61 | 69 | 0 |
-  | `src/reader.ts` | 150 | 70 | 80 | 0 |
-  | `src/cli/run.ts` | 191 | 73 | 118 | 0 |
+  | `src/segment.ts` | 169 | 69 | 100 | 0 |
+  | `src/reader.ts` | 220 | 95 | 125 | 0 |
+  | `src/cli/run.ts` | 200 | 71 | 129 | 0 |
 
-  Nine changes survived the first runs. Six showed a missing test, now written; three changed nothing a user could see, and that code was simplified. `src/cli/bin.ts`, which only connects the real clock, folder and output, is left out of both mutation testing and coverage.
-- **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The capped runs of that file had no timeout and no crash: its 73 changes that did not compile all carry a TypeScript error. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.
-- **The privacy tests were tried once on two planted leaks**: message contents printed in the session column, and `--anonymise` printing the folder name. They failed on both, and passed on the untouched code.
+  Ten changes survived the first runs. Seven showed a missing test, now written; three changed nothing a user could see, and that code was simplified. `src/cli/bin.ts`, which only connects the real clock, folder and output, is left out of both mutation testing and coverage.
+- **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The capped runs of that file had no timeout and no crash: its changes that did not compile all carry a TypeScript error. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.
+- **The privacy tests were tried on three planted leaks**: message contents or a compaction mark's other fields printed in the session column, and `--anonymise` printing the folder name. They failed on each, and passed on the untouched code.
 
 Every fixture is synthetic. A test refuses any transcript, home path or session folder name in the tree.

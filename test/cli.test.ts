@@ -23,7 +23,7 @@ function compacted(count: number, before: number): string[] {
 /** Three sessions: one worth compacting, one small, one past 500k whose trigger is unknown. */
 const THREE = {
   "project-small": session([100_000, 101_000]),
-  "project-large": session([198_000, 199_000, 200_000]),
+  "project-large": session([199_000, 199_500, 200_000]),
   "project-wide": session([590_000, 600_000]),
 };
 
@@ -64,13 +64,13 @@ describe("the table", () => {
 | session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |
 |---|---|---|---|---|---|---|
 | project-wide | 600 | 10.00 | 2 | - | - | unknown |
-| project-large | 200 | 1.00 | 3 | 167 | 1.15 | compact now |
-| project-small | 101 | 1.00 | 2 | 266 | 0.64 | keep |
+| project-large | 200 | 0.50 | 3 | 334 | 1.30 | compact now |
+| project-small | 101 | 1.00 | 2 | 266 | -0.36 | keep |
 
 ESTIMATE: saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6.
 Prices: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26.
-Constants: auto 367k (default, 290 compactions); auto past 500k unknown (0 compactions); after 36k (default, 290 compactions); cost 220k (default, 290 compactions).
-Defaults: medians measured on one machine over one week of December 2026.
+Constants: auto 367k (default, 628 compactions); auto past 500k unknown (0 compactions); after 100k (default, 627 compactions); cost 370k (default, 627 compactions).
+Defaults: one user's medians over 7 days, measured 2026-12-26, for a user with no history yet: not universal.
 unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.
 `);
   });
@@ -98,17 +98,17 @@ describe("the JSON", () => {
       formula: "saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6",
       prices: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read: "2026-12-26" },
       constants: {
-        auto: { value: 367_000, source: "default", samples: 290 },
+        auto: { value: 367_000, source: "default", samples: 628 },
         auto1m: { value: null, source: "unknown", samples: 0 },
-        after: { value: 36_000, source: "default", samples: 290 },
-        cost: { value: 220_000, source: "default", samples: 290 },
+        after: { value: 100_000, source: "default", samples: 627 },
+        cost: { value: 370_000, source: "default", samples: 627 },
       },
       read: { transcripts: 3, days: 7 },
       malformed: 0,
       sessions: [
         { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, advice: "unknown" },
-        { session: "project-large", context: 200_000, growth: 1000, callsSinceCompaction: 3, callsToAuto: 167, saving: 1_149_400, advice: "compact now" },
-        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: 644_500, advice: "keep" },
+        { session: "project-large", context: 200_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 334, saving: 1_300_000, advice: "compact now" },
+        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: -356_700, advice: "keep" },
       ],
     });
   });
@@ -159,12 +159,12 @@ describe("which sessions", () => {
   });
 
   it("scales the saving by the model's own price", async () => {
-    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-sonnet-5-6") }))).sessions[0]?.saving).toBe(574_700);
+    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-sonnet-5-6") }))).sessions[0]?.saving).toBe(232_500);
   });
 
   it("prices Haiku 5.5 by the live context: over 100,000 tokens", async () => {
-    // factor 0.5/4, ratio 0.1: 0.125 * (0.1*164000*167 - 220000)
-    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-haiku-5-5") }))).sessions[0]?.saving).toBe(314_850);
+    // factor 0.5/4, ratio 0.1: 0.125 * (0.1*100000*167 - 370000)
+    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-haiku-5-5") }))).sessions[0]?.saving).toBe(162_500);
   });
 
   it("reads only the transcripts changed in the last 7 days, or --learn-days", async () => {
@@ -192,7 +192,7 @@ describe("the flags", () => {
   });
 
   it("--ended, repeatable, turns compact now into clear at next boundary for the session it names", async () => {
-    const root = projects({ alpha: session([201_000, 202_000]), beta: session([200_000, 201_000]), gamma: session([199_000, 200_000]) });
+    const root = projects({ alpha: session([201_500, 202_000]), beta: session([200_500, 201_000]), gamma: session([199_500, 200_000]) });
     const got = await report(root, "--ended", "alpha", "--ended", "gamma");
     expect(got.sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "compact now", "clear at next boundary"]);
   });
@@ -205,10 +205,10 @@ describe("the flags", () => {
 
   it("--min and --floor move the thresholds, in tokens", async () => {
     const root = projects({ alpha: session([199_000, 200_000]) });
-    expect((await report(root, "--min", "1149400")).sessions[0]?.advice).toBe("compact now");
-    expect((await report(root, "--min", "1149401")).sessions[0]?.advice).toBe("keep");
-    expect((await report(root, "--floor", "200001")).sessions[0]?.advice).toBe("keep");
-    expect((await report(projects({ alpha: session([99_000, 100_000]) }), "--floor", "0", "--min", "0")).sessions[0]?.advice).toBe("compact now");
+    expect((await report(root, "--min", "465000")).sessions[0]?.advice).toBe("compact now");
+    expect((await report(root, "--min", "465001")).sessions[0]?.advice).toBe("keep");
+    expect((await report(root, "--floor", "200001", "--min", "0")).sessions[0]?.advice).toBe("keep");
+    expect((await report(projects({ alpha: session([139_000, 140_000]) }), "--floor", "0", "--min", "0")).sessions[0]?.advice).toBe("compact now");
   });
 
   it("--help prints the usage", async () => {
