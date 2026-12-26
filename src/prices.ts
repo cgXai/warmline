@@ -72,7 +72,8 @@ const MODEL = /claude-([a-z]+-\d+(?:-\d{1,2}(?!\d))?)/;
 
 /** The prices of the model a model string names, for a prompt of that many tokens, or undefined for a model the table does not hold. */
 export function priceOf(model: string, prompt: number): Price | undefined {
-  const name = MODEL.exec(model)?.[1] ?? "";
+  const name = MODEL.exec(model)?.[1];
+  if (name === undefined) return undefined;
   const row = TABLE[name];
   if (row === undefined) return undefined;
   const input = name === LONG.model && prompt > LONG.past ? LONG.input : row[0];

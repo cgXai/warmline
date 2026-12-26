@@ -44,6 +44,11 @@ describe("the price table (https://platform.claude.com/docs/en/about-claude/pric
     expect(priceOf("claude-haiku-5-5", 100_001)?.cacheRead).toBe(0.1);
   });
 
+  it("does not take a longer version number for a shorter one", () => {
+    expect(priceOf("claude-opus-50", 1000)).toBeUndefined();
+    expect(priceOf("claude-opus-5-60", 1000)).toBeUndefined();
+  });
+
   it("knows no price for a model it does not hold", () => {
     expect(priceOf("claude-opus-9-9", 1000)).toBeUndefined();
     expect(priceOf("<synthetic>", 1000)).toBeUndefined();
