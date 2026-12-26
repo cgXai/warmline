@@ -2,6 +2,8 @@
 
 **Status: pre-alpha, not published.** warmline is a command-line tool for Claude Code users. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
+> **Known problem: do not rely on the advice yet.** A first run on real transcripts showed two faults. A session that once passed 500,000 tokens is treated as a 1M-window session for good, which can say `compact now` wrongly. The learned cost of a compaction is too high, which can say `keep` wrongly. The tests pass because their synthetic sessions did not show this. A fix is planned.
+
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
 
 ```sh
@@ -105,7 +107,7 @@ pnpm mutants    # mutation testing
   | `src/cli/run.ts` | 191 | 73 | 118 | 0 |
 
   Nine changes survived the first runs. Six showed a missing test, now written; three changed nothing a user could see, and that code was simplified. `src/cli/bin.ts`, which only connects the real clock, folder and output, is left out of both mutation testing and coverage.
-- **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.
+- **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The capped runs of that file had no timeout and no crash: its 73 changes that did not compile all carry a TypeScript error. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.
 - **The privacy tests were tried once on two planted leaks**: message contents printed in the session column, and `--anonymise` printing the folder name. They failed on both, and passed on the untouched code.
 
 Every fixture is synthetic. A test refuses any transcript, home path or session folder name in the tree.
