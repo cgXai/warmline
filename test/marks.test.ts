@@ -31,8 +31,8 @@ describe("the automatic trigger of a session", () => {
     expect(got).toMatchObject({ sessions: [{ context: 200_000, callsToAuto: 167 }] });
   });
 
-  it("just after a compaction, before any call, there is nothing to gain", async () => {
-    const got = await report({ alpha: [...live([209_000, 210_000]), markLine(NOW - 1000, { id: "just-now", trigger: "manual", before: 210_000 })] });
+  it("just after a compaction, one at now included, before any call, there is nothing to gain", async () => {
+    const got = await report({ alpha: [...live([209_000, 210_000]), markLine(NOW, { id: "just-now", trigger: "manual", before: 210_000 })] });
     expect(got).toMatchObject({ sessions: [{ context: 210_000, growth: 0, callsSinceCompaction: 0, saving: 0, advice: "keep" }] });
   });
 
