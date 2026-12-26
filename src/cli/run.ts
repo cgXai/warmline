@@ -37,7 +37,7 @@ const ACTIVE_MS = 3_600_000;
 /** A day, milliseconds. */
 const DAY_MS = 86_400_000;
 
-/** The asked, parsed. */
+/** What the command line asks. */
 interface Flags {
   /** The projects folder. */
   readonly projects: string;

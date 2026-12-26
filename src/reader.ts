@@ -37,7 +37,7 @@ function countOf(value: unknown): number {
   return typeof value === "number" && value >= 0 ? value : (value ?? 0) === 0 ? 0 : NaN;
 }
 
-/** The main-thread transcripts under a projects folder, sorted by path: the .jsonl files directly inside its folders (subagents' lie deeper). */
+/** The main-thread transcripts under a projects folder: the .jsonl files directly inside its folders (subagents' lie deeper). */
 export async function listTranscripts(projects: string): Promise<Transcript[]> {
   const found: Transcript[] = [];
   for (const folder of await readdir(projects, { withFileTypes: true })) {
@@ -48,11 +48,19 @@ export async function listTranscripts(projects: string): Promise<Transcript[]> {
       found.push({ folder: folder.name, path, modified: (await stat(path)).mtimeMs });
     }
   }
-  return found.sort((left, right) => (left.path < right.path ? -1 : 1));
+  return found;
 }
 
-/** Keeps a parsed line's call fields only; undefined when it is not a main-thread call, "malformed" when its time or counts are impossible. */
-export function callOf(line: unknown): Call | "malformed" | undefined {
+/** A call with its message id, which counts it once: Claude Code writes one line per content block, all with the call's id. */
+export interface Entry {
+  /** The message id, whatever the line holds there. */
+  readonly id: unknown;
+  /** The call. */
+  readonly call: Call;
+}
+
+/** Keeps a parsed line's call fields and message id only; undefined when it is not a main-thread call, "malformed" when its time or counts are impossible. */
+export function entryOf(line: unknown): Entry | "malformed" | undefined {
   if (!isRecord(line) || line["type"] !== "assistant" || line["isSidechain"] === true) return undefined;
   const message = line["message"];
   if (!isRecord(message) || !isRecord(message["usage"]) || message["model"] === "<synthetic>") return undefined;
@@ -69,7 +77,7 @@ export function callOf(line: unknown): Call | "malformed" | undefined {
   };
   const at = Date.parse(String(line["timestamp"]));
   const usable = [at, usage.input, usage.cacheRead, usage.cacheWrite5m, usage.cacheWrite1h, usage.output].every((value) => Number.isFinite(value));
-  return usable && typeof model === "string" ? { at, model, usage } : "malformed";
+  return usable && typeof model === "string" ? { id: message["id"], call: { at, model, usage } } : "malformed";
 }
 
 /** A call's tokens, all of them: of two copies of a call, the one with the most is the whole one. */
@@ -86,11 +94,6 @@ function parsed(text: string): unknown {
   }
 }
 
-/** The message id of a parsed line: Claude Code writes one line per content block, all with the call's id. */
-function idOf(line: unknown): unknown {
-  return isRecord(line) && isRecord(line["message"]) ? line["message"]["id"] : undefined;
-}
-
 /** Reads one transcript as a stream, counting each message id once. */
 export async function readCalls(path: string): Promise<Reading> {
   const calls = new Map<unknown, Call>();
@@ -99,10 +102,11 @@ export async function readCalls(path: string): Promise<Reading> {
     // A line without the word holds no call: most of a transcript's bytes are never parsed.
     if (!text.includes('"usage"')) return;
     const line = parsed(text);
-    const call = line === undefined ? "malformed" : callOf(line);
-    if (call === "malformed") malformed += 1;
-    if (call === undefined || call === "malformed") return;
-    const id = idOf(line) ?? Symbol("no id");
+    const entry = line === undefined ? "malformed" : entryOf(line);
+    if (entry === "malformed") malformed += 1;
+    if (entry === undefined || entry === "malformed") return;
+    const { call } = entry;
+    const id = entry.id ?? Symbol("no id");
     const known = calls.get(id);
     if (known === undefined || tokensOf(call) > tokensOf(known)) calls.set(id, call);
   };

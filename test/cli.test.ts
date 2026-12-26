@@ -187,7 +187,7 @@ describe("the flags", () => {
   });
 
   it("--ended, repeatable, turns compact now into clear at next boundary for the session it names", async () => {
-    const root = projects({ alpha: session([199_000, 200_000]), beta: session([199_000, 200_000]), gamma: session([199_000, 200_000]) });
+    const root = projects({ alpha: session([201_000, 202_000]), beta: session([200_000, 201_000]), gamma: session([199_000, 200_000]) });
     const got = await report(root, "--ended", "alpha", "--ended", "gamma");
     expect(got.sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "compact now", "clear at next boundary"]);
   });

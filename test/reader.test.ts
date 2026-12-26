@@ -2,11 +2,18 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { callOf, listTranscripts, readCalls } from "../src/reader.ts";
+import { entryOf, listTranscripts, readCalls } from "../src/reader.ts";
+import type { Call } from "../src/segment.ts";
 import { call, calls, line, projects, userLine } from "./helpers.ts";
 
 /** When the synthetic calls start. */
 const T0 = Date.UTC(2026, 0, 1);
+
+/** What a parsed line gives, without its id. */
+function callOf(value: unknown): Call | "malformed" | undefined {
+  const entry = entryOf(value);
+  return typeof entry === "object" ? entry.call : entry;
+}
 
 /** The path of a one-session projects folder's transcript. */
 function transcript(lines: readonly string[]): string {
@@ -22,6 +29,10 @@ describe("one parsed line", () => {
   it("keeps the time, the model and the counts, and nothing else", () => {
     const made = { at: T0, model: "claude-opus-5-6", usage: { input: 1, cacheRead: 2, cacheWrite5m: 3, cacheWrite1h: 4, output: 5 } };
     expect(callOf(JSON.parse(line(made, "content the advisor must drop")))).toStrictEqual(made);
+  });
+
+  it("gives the message id beside the call", () => {
+    expect(entryOf(JSON.parse(line(call(T0, 5000), "x", "msg-1")))).toStrictEqual({ id: "msg-1", call: call(T0, 5000) });
   });
 
   it("counts a cache write without its split as a 5-minute one", () => {
@@ -132,11 +143,12 @@ describe("the transcripts of a projects folder", () => {
     writeFileSync(join(root, "alpha", "session", "subagents", "agent.jsonl"), "");
     writeFileSync(join(root, "alpha", "another.jsonl"), "");
     const found = await listTranscripts(root);
-    expect(found.map(({ folder, path }) => ({ folder, path }))).toEqual([
+    expect(found).toHaveLength(3);
+    expect(found.map(({ folder, path }) => ({ folder, path }))).toEqual(expect.arrayContaining([
       { folder: "alpha", path: join(root, "alpha", "another.jsonl") },
       { folder: "alpha", path: join(root, "alpha", "session.jsonl") },
       { folder: "beta", path: join(root, "beta", "session.jsonl") },
-    ]);
+    ]));
   });
 
   it("carry the time they last changed", async () => {
