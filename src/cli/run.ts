@@ -3,7 +3,7 @@
 import { parseArgs } from "node:util";
 import { codeOf, messageOf } from "../errors.ts";
 import { FLOOR, MIN, advise } from "../model.ts";
-import type { Advice, Constants } from "../model.ts";
+import type { Advice, Best, Constants } from "../model.ts";
 import { PRICE_SOURCE, factorOf, priceOf } from "../prices.ts";
 import { listTranscripts, readCalls } from "../reader.ts";
 import { compactionsOf, contextOf, isWindow1m, learn, segmentOf, sinceLast } from "../segment.ts";
@@ -29,7 +29,14 @@ It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
 `;
 
 /** The estimate's formula, printed with every estimate. */
-const FORMULA = "saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6";
+const FORMULA =
+  "saving = price factor x (calls to auto x (cache-read ratio x (context - after) / 2 - (cost + cache-read ratio x auto) x growth / (auto - after)) + cache-read ratio x (auto - context)), in input tokens of Claude Opus 5.6";
+
+/** The best context's formula, printed with it. */
+const BEST = "best context = after + square root of (2 x (cost + cache-read ratio x after) x growth / cache-read ratio), at most auto";
+
+/** What no estimate counts. */
+const TOKENS_ONLY = "Tokens only: what a compaction loses is not counted, and following this advice means more compactions.";
 
 /** A session is active for an hour after its last call. */
 const ACTIVE_MS = 3_600_000;
@@ -45,7 +52,7 @@ interface Flags {
   readonly now: number;
   /** The sessions whose task has ended. */
   readonly ended: readonly string[];
-  /** The least saving worth a compaction. */
+  /** The saving a compaction must be over. */
   readonly min: number;
   /** The least context worth one. */
   readonly floor: number;
@@ -87,8 +94,12 @@ interface Row {
   readonly callsToAuto: number | null;
   /** The estimated saving, or null when unknown. */
   readonly saving: number | null;
+  /** The best context to compact at, or null when unknown. */
+  readonly best: Best | null;
   /** The advice. */
   readonly advice: Advice;
+  /** How many times more compactions following it means, or null when it is not to compact. */
+  readonly timesCompactions: number | null;
 }
 
 /**
@@ -206,23 +217,24 @@ function namesOf(active: readonly Active[]): string[] {
 function rowOf(one: Active, session: string, ended: boolean, known: Constants, asked: Flags): Row {
   const { ctx, growth, calls } = one.segment;
   const price = priceOf(one.model, ctx);
-  const { advice, estimate } =
+  const { advice, estimate, times } =
     price === undefined
-      ? { advice: "unknown" as const, estimate: undefined }
+      ? { advice: "unknown" as const, estimate: undefined, times: undefined }
       : advise({ ctx, growth, window1m: one.window1m, cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, asked.min, asked.floor);
-  return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, advice };
+  return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, best: estimate?.best ?? null, advice, timesCompactions: times ?? null };
 }
 
 /** The JSON output. */
 function jsonOf(rows: readonly Row[], known: Constants, read: Read): string {
-  const { auto, autoSource, autoSamples, auto1m, auto1mSamples, post, cost, source, samples } = known;
+  const { auto, autoSource, autoSamples, auto1m, auto1mSamples, post, cost, costLow, source, samples } = known;
   const constants = {
     auto: { value: auto, source: autoSource, samples: autoSamples },
     auto1m: { value: auto1m ?? null, source: auto1m === undefined ? "unknown" : "learned", samples: auto1mSamples },
     after: { value: post, source, samples },
     cost: { value: cost, source, samples },
+    costLow: { value: costLow, source, samples },
   };
-  return `${JSON.stringify({ estimate: true, formula: FORMULA, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, sessions: rows }, null, 2)}\n`;
+  return `${JSON.stringify({ estimate: true, formula: FORMULA, bestContext: BEST, note: TOKENS_ONLY, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, sessions: rows }, null, 2)}\n`;
 }
 
 /** Tokens in thousands. */
@@ -234,7 +246,9 @@ function thousands(tokens: number): string {
 function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
   const lines = rows.map((row) => {
     const saving = row.saving === null ? "-" : (row.saving / 1e6).toFixed(2);
-    return `| ${row.session} | ${thousands(row.context)} | ${(row.growth / 1000).toFixed(2)} | ${String(row.callsSinceCompaction)} | ${String(row.callsToAuto ?? "-")} | ${saving} | ${row.advice} |`;
+    const best = row.best === null ? "-" : `${thousands(row.best.low)}-${thousands(row.best.high)}`;
+    const more = row.timesCompactions === null ? "" : ` (${row.timesCompactions.toFixed(1)} x the compactions)`;
+    return `| ${row.session} | ${thousands(row.context)} | ${(row.growth / 1000).toFixed(2)} | ${String(row.callsSinceCompaction)} | ${String(row.callsToAuto ?? "-")} | ${saving} | ${best} | ${row.advice}${more} |`;
   });
   const from = (source: string, samples: number): string => `(${source}, ${String(samples)} compactions)`;
   const wide = known.auto1m === undefined ? `unknown (${String(known.auto1mSamples)} compactions)` : `${thousands(known.auto1m)}k ${from("learned", known.auto1mSamples)}`;
@@ -242,14 +256,16 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
   return [
     `Read: ${String(read.transcripts)} transcripts, those changed in the last ${String(read.days)} days; the constants are learned from their compactions of those days.`,
     "",
-    "| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |",
-    "|---|---|---|---|---|---|---|",
+    "| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | best context (k, ESTIMATE) | advice |",
+    "|---|---|---|---|---|---|---|---|",
     ...lines,
     "",
     ...(rows.length === 0 ? ["No session made a call in the last hour."] : []),
+    TOKENS_ONLY,
     `ESTIMATE: ${FORMULA}.`,
+    `ESTIMATE: ${BEST}. A range: the summary's length is not measured; the advice waits for the higher end.`,
     `Prices: ${PRICE_SOURCE.url}, read ${PRICE_SOURCE.read}.`,
-    `Constants: auto ${thousands(known.auto)}k ${from(known.autoSource, known.autoSamples)}; auto past 500k ${wide}; after ${thousands(known.post)}k ${shared}; cost ${thousands(known.cost)}k ${shared}.`,
+    `Constants: auto ${thousands(known.auto)}k ${from(known.autoSource, known.autoSamples)}; auto past 500k ${wide}; after ${thousands(known.post)}k ${shared}; cost ${thousands(known.costLow)}k to ${thousands(known.cost)}k ${shared}.`,
     "Defaults: one user's medians over 7 days, measured 2026-12-26, for a user with no history yet: not universal.",
     "unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.",
     ...(read.malformed === 0 ? [] : [`Skipped: ${String(read.malformed)} malformed lines.`]),

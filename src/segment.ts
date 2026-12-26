@@ -1,7 +1,7 @@
 /** Splits a session's calls at its compactions; measures its growth since the last one; learns the constants from Claude Code's own marks. */
 import { DEFAULTS } from "./model.ts";
 import type { Constants } from "./model.ts";
-import { ownCost, priceOf } from "./prices.ts";
+import { priceOf, rewriteCost } from "./prices.ts";
 import type { Usage } from "./prices.ts";
 
 /** One main-thread call, the only fields the advisor keeps. */
@@ -79,20 +79,22 @@ export interface Compaction extends Mark {
 export interface Result {
   /** Context of the first call after it. */
   readonly after: number;
-  /** Its estimated cost, input tokens of its own model. */
+  /** What it cost besides reading the old context, input tokens of its own model, with the longest summary possible. */
   readonly cost: number;
+  /** The same with no summary at all. */
+  readonly costLow: number;
 }
 
-/** A compaction's result: the summary call, which the transcript does not hold (the old context read once, the summary written), and the first call after it. */
-function resultOf({ at, before, summary }: Mark, calls: readonly Call[]): Result | undefined {
-  const last = calls.findLast((one) => one.at <= at);
+/** A compaction's result, from the first call after it: what that call writes to the cache again, and the summary, written by a call the transcript does not hold. */
+function resultOf({ at, summary }: Mark, calls: readonly Call[]): Result | undefined {
   // A copied call can hold no tokens: it says nothing of the new context.
   const next = calls.find((one) => one.at > at && contextOf(one) > 0);
-  if (last === undefined || next === undefined || summary === undefined) return undefined;
+  if (next === undefined || summary === undefined) return undefined;
   const after = contextOf(next);
-  const [old, now] = [priceOf(last.model, before), priceOf(next.model, after)];
-  if (old === undefined || now === undefined) return undefined;
-  return { after, cost: old.cacheRead * before + old.output * summary + ownCost(next.usage, now) };
+  const price = priceOf(next.model, after);
+  if (price === undefined) return undefined;
+  const costLow = rewriteCost(next.usage, price);
+  return { after, cost: costLow + price.output * summary, costLow };
 }
 
 /** The compactions marked in one session, with its calls (oldest first). */
@@ -119,11 +121,11 @@ export function learn(all: readonly Compaction[]): Constants {
   const [standard, wide] = [triggers.filter((before) => before <= SPLIT), triggers.filter((before) => before > SPLIT)];
   const results = found.flatMap(({ result }) => result ?? []);
   const [auto, auto1m] = [medianOf(standard), medianOf(wide)];
-  const [post, cost] = [medianOf(results.map(({ after }) => after)), medianOf(results.map((one) => one.cost))];
+  const [post, cost, costLow] = [medianOf(results.map(({ after }) => after)), medianOf(results.map((one) => one.cost)), medianOf(results.map((one) => one.costLow))];
   return {
     ...DEFAULTS,
     ...(auto !== undefined && { auto, autoSource: "learned", autoSamples: standard.length }),
-    ...(post !== undefined && cost !== undefined && { post, cost, source: "learned", samples: results.length }),
+    ...(post !== undefined && cost !== undefined && costLow !== undefined && { post, cost, costLow, source: "learned", samples: results.length }),
     auto1m,
     auto1mSamples: wide.length,
   };

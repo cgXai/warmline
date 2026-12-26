@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { run } from "../src/cli/run.ts";
-import { calls, compaction, line, projects, runOn } from "./helpers.ts";
+import { calls, compaction, line, near, projects, runOn } from "./helpers.ts";
 
 /** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
@@ -23,7 +23,7 @@ function compacted(count: number, before: number): string[] {
 /** Three sessions: one worth compacting, one small, one past 500k whose trigger is unknown. */
 const THREE = {
   "project-small": session([100_000, 101_000]),
-  "project-large": session([199_000, 199_500, 200_000]),
+  "project-large": session([319_000, 319_500, 320_000]),
   "project-wide": session([590_000, 600_000]),
 };
 
@@ -61,15 +61,17 @@ describe("the table", () => {
     expect(status).toBe(0);
     expect(out).toBe(`Read: 3 transcripts, those changed in the last 7 days; the constants are learned from their compactions of those days.
 
-| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | advice |
-|---|---|---|---|---|---|---|
-| project-wide | 600 | 10.00 | 2 | - | - | unknown |
-| project-large | 200 | 0.50 | 3 | 334 | 1.30 | compact now |
-| project-small | 101 | 1.00 | 2 | 266 | -0.36 | keep |
+| session | context (k) | growth/call (k) | calls since compaction | calls to auto | saving (M, ESTIMATE) | best context (k, ESTIMATE) | advice |
+|---|---|---|---|---|---|---|---|
+| project-wide | 600 | 10.00 | 2 | - | - | - | unknown |
+| project-large | 320 | 0.50 | 3 | 94 | 0.46 | 155-182 | compact now (1.3 x the compactions) |
+| project-small | 101 | 1.00 | 2 | 266 | -0.33 | 177-216 | keep |
 
-ESTIMATE: saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6.
+Tokens only: what a compaction loses is not counted, and following this advice means more compactions.
+ESTIMATE: saving = price factor x (calls to auto x (cache-read ratio x (context - after) / 2 - (cost + cache-read ratio x auto) x growth / (auto - after)) + cache-read ratio x (auto - context)), in input tokens of Claude Opus 5.6.
+ESTIMATE: best context = after + square root of (2 x (cost + cache-read ratio x after) x growth / cache-read ratio), at most auto. A range: the summary's length is not measured; the advice waits for the higher end.
 Prices: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26.
-Constants: auto 367k (default, 628 compactions); auto past 500k unknown (0 compactions); after 100k (default, 627 compactions); cost 370k (default, 627 compactions).
+Constants: auto 367k (default, 628 compactions); auto past 500k unknown (0 compactions); after 100k (default, 627 compactions); cost 144k to 331k (default, 627 compactions).
 Defaults: one user's medians over 7 days, measured 2026-12-26, for a user with no history yet: not universal.
 unknown: the automatic trigger past 500k was not learned (it takes 5 compactions), or the model has no price in the table.
 `);
@@ -95,26 +97,29 @@ describe("the JSON", () => {
     expect(out.endsWith("}\n")).toBe(true);
     expect(JSON.parse(out)).toStrictEqual({
       estimate: true,
-      formula: "saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost), in input tokens of Claude Opus 5.6",
+      formula: "saving = price factor x (calls to auto x (cache-read ratio x (context - after) / 2 - (cost + cache-read ratio x auto) x growth / (auto - after)) + cache-read ratio x (auto - context)), in input tokens of Claude Opus 5.6",
+      bestContext: "best context = after + square root of (2 x (cost + cache-read ratio x after) x growth / cache-read ratio), at most auto",
+      note: "Tokens only: what a compaction loses is not counted, and following this advice means more compactions.",
       prices: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read: "2026-12-26" },
       constants: {
         auto: { value: 367_000, source: "default", samples: 628 },
         auto1m: { value: null, source: "unknown", samples: 0 },
         after: { value: 100_000, source: "default", samples: 627 },
-        cost: { value: 370_000, source: "default", samples: 627 },
+        cost: { value: 331_000, source: "default", samples: 627 },
+        costLow: { value: 144_000, source: "default", samples: 627 },
       },
       read: { transcripts: 3, days: 7 },
       malformed: 0,
       sessions: [
-        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, advice: "unknown" },
-        { session: "project-large", context: 200_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 334, saving: 1_300_000, advice: "compact now" },
-        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: -356_700, advice: "keep" },
+        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, best: null, advice: "unknown", timesCompactions: null },
+        { session: "project-large", context: 320_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 94, saving: near(457_853.93, 2), best: { low: near(154_589.38, 2), high: near(181_975.61, 2) }, advice: "compact now", timesCompactions: near(1.335, 9) },
+        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: near(-328_091.57, 2), best: { low: near(177_201.04, 2), high: near(215_931.01, 2) }, advice: "keep", timesCompactions: null },
       ],
     });
   });
 
   it("gives the constants learned from this user's compactions", async () => {
-    // Six compactions at 300k; each costs 0.05*300000 + 5*37000 + (10 + 0.05*98990 + 5*1000) = 209959.5
+    // Six compactions at 300k; each costs 5*37000 for the summary, and nothing else: the call after only reads the cache
     const root = projects({ alpha: compacted(6, 300_000) });
     const { out } = await runOn(root, NOW, "--json");
     expect(JSON.parse(out)).toMatchObject({
@@ -122,7 +127,8 @@ describe("the JSON", () => {
         auto: { value: 300_000, source: "learned", samples: 6 },
         auto1m: { value: null, source: "unknown", samples: 0 },
         after: { value: 99_000, source: "learned", samples: 6 },
-        cost: { value: 209_959.5, source: "learned", samples: 6 },
+        cost: { value: 185_000, source: "learned", samples: 6 },
+        costLow: { value: 0, source: "learned", samples: 6 },
       },
     });
   });
@@ -159,12 +165,12 @@ describe("which sessions", () => {
   });
 
   it("scales the saving by the model's own price", async () => {
-    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-sonnet-5-6") }))).sessions[0]?.saving).toBe(232_500);
+    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-sonnet-5-6") }))).sessions[0]?.saving).toBeCloseTo(103_671.35, 2);
   });
 
   it("prices Haiku 5.5 by the live context: over 100,000 tokens", async () => {
-    // factor 0.5/4, ratio 0.1: 0.125 * (0.1*100000*167 - 370000)
-    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-haiku-5-5") }))).sessions[0]?.saving).toBe(162_500);
+    // factor 0.5/4, ratio 0.1: 0.125 * (167 * (0.1*100000/2 - (331000 + 36700)*1000/267000) + 16700)
+    expect((await report(projects({ alpha: session([199_000, 200_000], "claude-haiku-5-5") }))).sessions[0]?.saving).toBeCloseTo(77_714.42, 2);
   });
 
   it("reads only the transcripts changed in the last 7 days, or --learn-days", async () => {
@@ -188,11 +194,11 @@ describe("the flags", () => {
     expect((await report(root, "--now", String(NOW / 1000 + 7200))).sessions).toEqual([]);
     const { status, out } = await runOn(join(tmpdir(), "warmline-no-such-folder"), 0, "--projects", root, "--now", String(NOW / 1000));
     expect(status).toBe(0);
-    expect(out).toContain("| project-large | 200 |");
+    expect(out).toContain("| project-large | 320 |");
   });
 
   it("--ended, repeatable, turns compact now into clear at next boundary for the session it names", async () => {
-    const root = projects({ alpha: session([201_500, 202_000]), beta: session([200_500, 201_000]), gamma: session([199_500, 200_000]) });
+    const root = projects({ alpha: session([321_500, 322_000]), beta: session([320_500, 321_000]), gamma: session([319_500, 320_000]) });
     const got = await report(root, "--ended", "alpha", "--ended", "gamma");
     expect(got.sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "compact now", "clear at next boundary"]);
   });
@@ -204,11 +210,12 @@ describe("the flags", () => {
   });
 
   it("--min and --floor move the thresholds, in tokens", async () => {
-    const root = projects({ alpha: session([199_000, 200_000]) });
-    expect((await report(root, "--min", "465000")).sessions[0]?.advice).toBe("compact now");
-    expect((await report(root, "--min", "465001")).sessions[0]?.advice).toBe("keep");
-    expect((await report(root, "--floor", "200001", "--min", "0")).sessions[0]?.advice).toBe("keep");
-    expect((await report(projects({ alpha: session([139_000, 140_000]) }), "--floor", "0", "--min", "0")).sessions[0]?.advice).toBe("compact now");
+    // 0.2M saved; best context 216k
+    const root = projects({ alpha: session([319_000, 320_000]) });
+    expect((await report(root, "--min", "199353")).sessions[0]?.advice).toBe("compact now");
+    expect((await report(root, "--min", "199354")).sessions[0]?.advice).toBe("keep");
+    expect((await report(root, "--floor", "320000")).sessions[0]?.advice).toBe("compact now");
+    expect((await report(root, "--floor", "320001")).sessions[0]?.advice).toBe("keep");
   });
 
   it("--help prints the usage", async () => {

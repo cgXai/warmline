@@ -2,7 +2,7 @@
 
 **Status: pre-alpha, not published.** warmline is a command-line tool for Claude Code users. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
-> **Expect `keep` almost always.** On one user's 22 active sessions (2026-12-26), warmline said `keep` for all of them. With the default constants and `--min`, on Opus 5.6, `compact now` takes a context that grows by less than about 650 tokens per call; the 16 that were past 100,000 tokens grew by about 1,260 (median).
+> **It counts tokens only.** Each compaction can lose details your session needs, and warmline cannot see that. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). So by default it says `keep` under 300,000 tokens. That floor is a provisional guard on quality, not a measured value.
 
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
 
@@ -16,12 +16,12 @@ warmline --json           # the same fields, for a script
 
 | Advice | When | What to do |
 |---|---|---|
-| `keep` | the estimated saving is under `--min` (default 1,000,000 tokens), or the context is under `--floor` (default 150,000) | nothing: leave it to the automatic compaction |
-| `compact now` | the saving reaches `--min` | write down the state of the work, then `/compact <focus>` at the next pause |
+| `keep` | the context is under its best context or under `--floor` (default 300,000), or compacting saves nothing | nothing: leave it to the automatic compaction |
+| `compact now` | the context has reached both, and the saving is over `--min` (default 0) | write down the state of the work, then `/compact <focus>` at the next pause |
 | `clear at next boundary` | the same, and you said the session's task has ended (`--ended SESSION`) | write down the state of the work, then `/clear` |
 | `unknown` | the session's automatic trigger could not be learned, or its model has no price in the table | nothing: warmline does not guess |
 
-The default `--min` is high on purpose: a compaction can lose details and constraints that the session still needs.
+Beside each advice to compact, warmline prints how many times more compactions following it means, compared with the automatic ones. `--floor 0` gives the advice that is best for tokens alone.
 
 ## Options
 
@@ -43,22 +43,33 @@ Exit status: 0 when it advises, 2 when a folder or transcript cannot be read, 64
 - It reads `~/.claude/projects/*/*.jsonl`, **read-only**. Subagents' transcripts are left out.
 - **Nothing leaves your machine**: warmline has no network code, writes no file and has no runtime dependency.
 - From each call it keeps the time, the model and the token counts. From each compaction Claude Code marks in the transcript, it keeps the time, whether it was automatic, and the sizes before and after. It also reads the ids of both, only to count each once. The lines that hold them are parsed whole, but message contents are never kept or printed.
-- The table shows these columns: **session**, context, growth per call, calls since the last compaction, calls to the automatic compaction, estimated saving, advice.
+- The table shows these columns: **session**, context, growth per call, calls since the last compaction, calls to the automatic compaction, estimated saving, best context, advice.
 - **The session column is the transcript folder's name, which can contain your user name and your project's name.** Use `--anonymise` before you share the output: rows become `session-1`, `session-2`..., numbered from the largest context. An error message then hides the path too.
 
 Tests hold each of these: a marker planted in message contents and in a folder name must never be printed, and a scan of the source refuses any import that is not on a short read-only list.
 
 ## How the saving is estimated
 
+warmline compares two futures of the session: compact now, or wait for the automatic compaction. After that, both only use automatic compactions.
+
 ```
-saving = price factor x (cache-read ratio x (context - after) x calls to auto - cost)
-calls to auto = (auto - context) / growth per call, rounded down
+saving = price factor x (
+           calls to auto x ( cache-read ratio x (context - after) / 2
+                             - (cost + cache-read ratio x auto) x growth / (auto - after) )
+           + cache-read ratio x (auto - context) )
+
+calls to auto = (auto - context) / growth per call
+
+best context = after + square root of (2 x (cost + cache-read ratio x after) x growth / cache-read ratio), at most auto
 ```
 
-Each call reads the whole context again from the cache. Compacting now makes the context smaller for every call until the automatic compaction would have happened anyway. The saving is in input tokens of Claude Opus 5.6.
-
+- Each call reads the whole context again from the cache, so a smaller context makes every call cheaper.
+- Waiting also ends in a compaction. Compacting now does not add one: it brings all of them forward, and the formula charges that share only.
+- The **best context** is where compacting every time costs least per call. Below it, waiting a little longer is cheaper.
 - **Cache-read ratio** and **price factor** (the model's input price over Opus 5.6's) come from [the published price table](https://platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-26. They are copied into `src/prices.ts` and do not update themselves.
-- **auto** is the context at which the automatic compaction happens, **after** the context of the first call after it, and **cost** what a compaction costs.
+- **auto** is the context at which the automatic compaction happens, **after** the context of the first call after it, and **cost** what a compaction costs besides reading the old context.
+
+A test counts both futures call by call and compares the result with the formula.
 
 ### Where auto, after and cost come from
 
@@ -70,17 +81,23 @@ With fewer than 5 compactions, it uses these defaults and says so:
 |---|---|---|
 | auto | 367,000 tokens | median of 628 automatic compactions |
 | after | 100,000 tokens | median of 627 compactions |
-| cost | 370,000 tokens | the same |
+| cost | 144,000 to 331,000 tokens | worked out from the same medians, not yet measured on its own |
 
 These are **one user's medians over 7 days**, measured with warmline itself on 2026-12-26 and rounded to a thousand. They are a starting point for a user with no history, not universal values. What warmline learns from your own compactions always comes first.
 
-The learned cost of one compaction is itself an estimate. The transcript holds neither the call that writes the summary nor the summary's length. warmline counts one cache read of the old context, the summary as output tokens, and the first call after it. For the summary's length it takes Claude Code's own size after the compaction, which is an **upper bound**: the real cost is probably lower, so the advice leans towards `keep`.
+**The cost is a range**, because the transcript does not hold the summary or its length:
+
+- the lower end counts no summary at all, only what the first call after the compaction writes to the cache again;
+- the higher end adds a summary as long as Claude Code's own size after the compaction, the longest it can be.
+
+The best context is printed as a range for the same reason. The advice and the saving use the higher end, so they lean towards `keep`.
 
 ## Limits
 
 - **Contexts past 500,000 tokens.** A session counts as a 1M-window one when its context passed 500,000 at its last automatic compaction, or since. The automatic trigger there is learned separately, from at least 5 such compactions. Until then the advice is `unknown`. A session that has never compacted and is still under 500,000 is treated as a standard one, even if its window is larger.
 - **No marks, no learning.** Without Claude Code's compaction marks (an older version, for example), warmline uses the defaults. A drop in context alone is not counted as a compaction.
 - **Just after a compaction**, before the next call, the table still shows the old context, with 0 calls since the compaction and the advice `keep`.
+- **The saving is a long-run average.** A session that ends, or is cleared, before its next compaction saves less than printed. This matters most with `--ended`.
 - **Growth is an average** since the last compaction. The next calls can be larger or smaller.
 - **Quality is not estimated.** warmline counts tokens only; what a compaction loses is yours to judge.
 

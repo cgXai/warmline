@@ -85,7 +85,7 @@ export function factorOf(price: Price): number {
   return price.input / REFERENCE;
 }
 
-/** One call's cost in input tokens of its own model: each count times its multiplier. */
-export function ownCost(usage: Usage, price: Price): number {
-  return usage.input + price.cacheRead * usage.cacheRead + price.cacheWrite5m * usage.cacheWrite5m + price.cacheWrite1h * usage.cacheWrite1h + price.output * usage.output;
+/** What a call's cache writes cost more than reading the same tokens from the cache, in input tokens of its own model: the extra cost of the first call after a compaction. */
+export function rewriteCost(usage: Usage, price: Price): number {
+  return (price.cacheWrite5m - price.cacheRead) * usage.cacheWrite5m + (price.cacheWrite1h - price.cacheRead) * usage.cacheWrite1h;
 }

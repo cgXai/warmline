@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PRICE_SOURCE, factorOf, ownCost, priceOf } from "../src/prices.ts";
+import { PRICE_SOURCE, factorOf, priceOf, rewriteCost } from "../src/prices.ts";
 
 describe("the price table (https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26)", () => {
   it("cites its source and the day it was read", () => {
@@ -71,9 +71,9 @@ describe("the price table (https://platform.claude.com/docs/en/about-claude/pric
     expect(priceOf("us.anthropic.claude-opus-5-6-v1:0", 1000)?.input).toBe(4);
   });
 
-  it("weighs one call in input tokens of its own model (hand-computed)", () => {
+  it("weighs what a call's cache writes cost more than reads, in input tokens of its own model, and nothing else (hand-computed)", () => {
     const usage = { input: 100, cacheRead: 200_000, cacheWrite5m: 1000, cacheWrite1h: 2000, output: 300 };
-    // 100 + 0.05*200000 + 1.25*1000 + 2*2000 + 5*300 = 100 + 10000 + 1250 + 4000 + 1500
-    expect(ownCost(usage, { input: 4, cacheRead: 0.05, cacheWrite5m: 1.25, cacheWrite1h: 2, output: 5 })).toBe(16_850);
+    // (1.25 - 0.05)*1000 + (2 - 0.05)*2000 = 1200 + 3900
+    expect(rewriteCost(usage, { input: 4, cacheRead: 0.05, cacheWrite5m: 1.25, cacheWrite1h: 2, output: 5 })).toBeCloseTo(5100, 6);
   });
 });

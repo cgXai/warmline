@@ -2,8 +2,14 @@
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expect } from "vitest";
 import { run } from "../src/cli/run.ts";
 import type { Call } from "../src/segment.ts";
+
+/** Close to a number, within half a unit of that decimal place. */
+export function near(value: number, places = 0): unknown {
+  return expect.closeTo(value, places);
+}
 
 /** A call with a given context, all of it read from the cache but a small uncached part. */
 export function call(at: number, ctx: number, model = "claude-opus-5-6", output = 1000): Call {

@@ -65,8 +65,8 @@ describe("what the constants are learned from", () => {
 
   it("the summary's own size for the cost, not the whole context after it", async () => {
     const got = await report({ alpha: several(5, NOW - DAY, { summary: 10_000 }, 100_000) });
-    // 0.05*367000 read + 5*10000 written, then the first call: 10 + 0.05*99990 + 5*1000
-    expect(got).toMatchObject({ constants: { after: { value: 100_000, samples: 5 }, cost: { value: 78_359.5, source: "learned", samples: 5 } } });
+    // 5*10000 written; the first call after only reads the cache
+    expect(got).toMatchObject({ constants: { after: { value: 100_000, samples: 5 }, cost: { value: 50_000, source: "learned", samples: 5 } } });
   });
 
   it("automatic compactions only for the trigger, manual ones too for the rest", async () => {

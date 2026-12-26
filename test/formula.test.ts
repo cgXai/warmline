@@ -1,6 +1,6 @@
 /** The advice compares two futures: compact now, or wait for the automatic compaction. All through the command line, on learned constants. */
 import { describe, expect, it } from "vitest";
-import { calls, compaction, line, projects, runOn } from "./helpers.ts";
+import { calls, compaction, line, near, projects, runOn } from "./helpers.ts";
 
 /** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 20, 12);
@@ -51,20 +51,20 @@ describe("the best context to compact at", () => {
   it("is given as a range: the summary's length is not measured, from none to Claude Code's own size after", async () => {
     // With no summary at all: 100000 + sqrt(2 x 5000 x 1200 / 0.05) = 115492
     const got = await report(200_000, 1200);
-    expect(got).toEqual(row({ best: { low: expect.closeTo(115_492, 0), high: expect.closeTo(195_499, 0) } }));
+    expect(got).toEqual(row({ best: { low: near(115_492), high: near(195_499) } }));
     expect(got).toMatchObject({ constants: { cost: { value: 185_000 }, costLow: { value: 0 } } });
   });
 
   it("is lower when the context grows more slowly, and never past the automatic trigger", async () => {
-    expect(await report(200_000, 300)).toEqual(row({ best: { low: expect.closeTo(107_746, 0), high: expect.closeTo(147_749, 0) } }));
-    expect(await report(200_000, 20_000)).toEqual(row({ best: { low: expect.closeTo(163_246, 0), high: AUTO }, advice: "keep" }));
+    expect(await report(200_000, 300)).toEqual(row({ best: { low: near(107_746), high: near(147_749) } }));
+    expect(await report(200_000, 20_000)).toEqual(row({ best: { low: near(163_246), high: AUTO }, advice: "keep" }));
   });
 });
 
 describe("the saving", () => {
   it.each([[150_000, 1200], [200_000, 1200], [240_000, 900], [300_000, 1500], [350_000, 1200]])("is what counting both futures call by call gives: context %i, growth %i", async (context, growth) => {
     const wanted = counted(context, growth);
-    expect(await report(context, growth)).toEqual(row({ saving: expect.closeTo(wanted, -4) }));
+    expect(await report(context, growth)).toEqual(row({ saving: near(wanted, -4) }));
   });
 
   it("is never worth it just after a compaction, whatever the thresholds", async () => {
@@ -86,7 +86,7 @@ describe("the guard on quality", () => {
 
   it("tells beside each compact now how many times more compactions following it means", async () => {
     // At the best context, 267000 / 95499; at the floor, 267000 / 200000
-    expect(await report(310_000, 1200, "--floor", "0")).toEqual(row({ timesCompactions: expect.closeTo(2.796, 3) }));
-    expect(await report(310_000, 1200)).toEqual(row({ timesCompactions: expect.closeTo(1.335, 3) }));
+    expect(await report(310_000, 1200, "--floor", "0")).toEqual(row({ timesCompactions: near(2.796, 3) }));
+    expect(await report(310_000, 1200)).toEqual(row({ timesCompactions: near(1.335, 3) }));
   });
 });

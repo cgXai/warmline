@@ -75,37 +75,33 @@ describe("the calls since the last compaction", () => {
 });
 
 describe("the compactions in a session", () => {
-  // The first call after: 10 input + 98,990 cache reads, 1000 output, Opus 5.6: 10 + 0.05*98990 + 5*1000 = 9959.5.
-  // The summary call: 0.05*300000 read + 5*40000 written = 215000.
   const [last, next] = [call(T0, 299_000), call(T0 + 2, 99_000)];
 
-  it("are Claude Code's marks, each with the context of the first call after it and its estimated cost", () => {
-    expect(compactionsOf([call(T0 - 1, 298_000), last, next, call(T0 + 3, 100_000)], [mark(T0 + 1)])).toEqual([{ ...mark(T0 + 1), result: { after: 99_000, cost: 224_959.5 } }]);
+  it("are Claude Code's marks, each with the context of the first call after it, and its cost with and without the summary", () => {
+    // The first call after only reads the cache: no extra cost. The summary: 5*40000 written.
+    expect(compactionsOf([last, next, call(T0 + 3, 100_000)], [mark(T0 + 1)])).toEqual([{ ...mark(T0 + 1), result: { after: 99_000, cost: 200_000, costLow: 0 } }]);
+  });
+
+  it("cost what the first call after writes to the cache again, over reading it: not its reads, its new input or its output", () => {
+    const rewriting = { ...next, usage: { input: 10, cacheRead: 20_000, cacheWrite5m: 30_000, cacheWrite1h: 40_000, output: 5000 } };
+    // (1.25 - 0.05)*30000 + (2 - 0.05)*40000 = 36000 + 78000
+    const result = compactionsOf([last, rewriting], [mark(T0 + 1)])[0]?.result;
+    expect(result?.after).toBe(90_010);
+    expect(result?.costLow).toBeCloseTo(114_000, 6);
+    expect(result?.cost).toBeCloseTo(314_000, 6);
   });
 
   it("are none without a mark, however far the context drops", () => {
     expect(compactionsOf([last, next], [])).toEqual([]);
   });
 
-  it("cost input tokens of their own model, so the price factor is applied once, by the estimate", () => {
-    // Sonnet 5.6 has Opus 5.6's multipliers and half its price: the same cost in its own tokens
-    expect(compactionsOf([call(T0, 299_000, "claude-sonnet-5-6"), call(T0 + 2, 99_000, "claude-sonnet-5-6")], [mark(T0 + 1)])[0]?.result?.cost).toBe(224_959.5);
-  });
-
-  it("price the summary call at the model of the last call before, one at the mark's moment included, and the first call at its own", () => {
-    // Opus 4.8 reads at 0.1: 0.1*300000 + 5*40000 = 230000
-    expect(compactionsOf([call(T0, 1), call(T0 + 1, 299_000, "claude-opus-4-8"), next], [mark(T0 + 1)])[0]?.result?.cost).toBe(239_959.5);
-  });
-
-  it("pass over a copied call that holds no tokens", () => {
-    expect(compactionsOf([last, call(T0 + 2, 0), call(T0 + 3, 99_000)], [mark(T0 + 1)])[0]?.result?.after).toBe(99_000);
+  it("pass over a copied call that holds no tokens, and a call at the mark's very moment", () => {
+    expect(compactionsOf([call(T0 + 1, 299_000), call(T0 + 2, 0), call(T0 + 3, 99_000)], [mark(T0 + 1)])[0]?.result?.after).toBe(99_000);
   });
 
   it.each([
-    ["no call before", [next], mark(T0 + 1)],
     ["no call after", [last], mark(T0 + 1)],
     ["no size after in the mark", [last, next], mark(T0 + 1, { summary: undefined })],
-    ["no price for the model before", [call(T0, 299_000, "unknown"), next], mark(T0 + 1)],
     ["no price for the model after", [last, call(T0 + 2, 99_000, "unknown")], mark(T0 + 1)],
   ])("have no result with %s", (_name, made, one) => {
     expect(compactionsOf(made, [one])).toEqual([{ ...one, result: undefined }]);
@@ -114,7 +110,7 @@ describe("the compactions in a session", () => {
 
 describe("learning the constants", () => {
   let count = 0;
-  const drop = (before: number, after: number, cost = 200_000): Compaction => ({ ...mark(T0, { id: (count += 1), before }), result: { after, cost } });
+  const drop = (before: number, after: number, cost = 200_000): Compaction => ({ ...mark(T0, { id: (count += 1), before }), result: { after, cost, costLow: cost / 2 } });
 
   it("falls back to the cited defaults under 5 compactions", () => {
     expect(learn([drop(350_000, 30_000), drop(360_000, 30_000), drop(370_000, 30_000), drop(380_000, 30_000)])).toEqual(DEFAULTS);
@@ -135,7 +131,7 @@ describe("learning the constants", () => {
 
   it("counts a manual compaction for everything but the triggers", () => {
     const manual = [drop(350_000, 1, 1), drop(360_000, 2, 2), drop(370_000, 3, 3), drop(380_000, 4, 4), drop(900_000, 5, 5)].map((one) => ({ ...one, auto: false }));
-    expect(learn(manual)).toEqual({ ...DEFAULTS, post: 3, cost: 3, source: "learned", samples: 5 });
+    expect(learn(manual)).toEqual({ ...DEFAULTS, post: 3, cost: 3, costLow: 1.5, source: "learned", samples: 5 });
   });
 
   it("counts an id once, and takes the copy whose result is known, whichever comes first", () => {
@@ -148,7 +144,7 @@ describe("learning the constants", () => {
 
   it("takes the medians from 5 or more", () => {
     const got = learn([drop(350_000, 30_000, 100), drop(360_000, 31_000, 200), drop(370_000, 32_000, 300), drop(380_000, 33_000, 400), drop(390_000, 34_000, 500)]);
-    expect(got).toEqual({ auto: 370_000, autoSource: "learned", autoSamples: 5, auto1m: undefined, auto1mSamples: 0, post: 32_000, cost: 300, source: "learned", samples: 5 });
+    expect(got).toEqual({ auto: 370_000, autoSource: "learned", autoSamples: 5, auto1m: undefined, auto1mSamples: 0, post: 32_000, cost: 300, costLow: 150, source: "learned", samples: 5 });
   });
 
   it("takes the mean of the two middle values for an even count", () => {

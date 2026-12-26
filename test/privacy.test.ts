@@ -12,19 +12,19 @@ const REPO = join(import.meta.dirname, "..");
 
 /** The assistant lines of an active session, the marker in every content. */
 function marked(model?: string): string[] {
-  return [userLine(MARKER), ...calls(NOW - 120_000, [199_500, 200_000], model).map((one, i) => line(one, MARKER, `${MARKER}-${String(i)}`)), userLine(MARKER), `{"usage" ${MARKER}`];
+  return [userLine(MARKER), ...calls(NOW - 120_000, [319_500, 320_000], model).map((one, i) => line(one, MARKER, `${MARKER}-${String(i)}`)), userLine(MARKER), `{"usage" ${MARKER}`];
 }
 
 describe("the privacy law", () => {
   it.each([[[]], [["--json"]], [["--anonymise"]], [["--anonymise", "--json"]]])("no message content is ever printed: %j", async (flags) => {
     const { status, out, err } = await runOn(projects({ alpha: marked() }), NOW, ...flags);
     expect(status).toBe(0);
-    expect(out).toContain("200");
+    expect(out).toContain("320");
     expect(out + err).not.toContain(MARKER);
   });
 
   it.each([[["--anonymise"]], [["--anonymise", "--json"]]])("--anonymise prints no folder name, path or model, only session-1..n by context: %j", async (flags) => {
-    const root = projects({ [`a-${MARKER}`]: marked(`claude-opus-5-6-${MARKER}`), [`b-${MARKER}`]: calls(NOW - 120_000, [300_000, 310_000]).map((one) => line(one)) });
+    const root = projects({ [`a-${MARKER}`]: marked(`claude-opus-5-6-${MARKER}`), [`b-${MARKER}`]: calls(NOW - 120_000, [329_500, 330_000]).map((one) => line(one)) });
     const { status, out, err } = await runOn(root, NOW, ...flags, "--ended", `a-${MARKER}`, "--ended", `c-${MARKER}`);
     expect(status).toBe(0);
     expect(out + err).not.toContain(MARKER);
@@ -32,7 +32,7 @@ describe("the privacy law", () => {
     expect(out + err).not.toContain("claude-");
     expect(out.indexOf("session-1")).toBeGreaterThan(-1);
     expect(out.indexOf("session-2")).toBeGreaterThan(out.indexOf("session-1"));
-    expect(out).toMatch(/session-1\D+310/);
+    expect(out).toMatch(/session-1\D+330/);
     expect(out).toContain("clear at next boundary");
   });
 

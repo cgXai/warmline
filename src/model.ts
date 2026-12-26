@@ -15,11 +15,13 @@ export interface Constants {
   readonly auto1m: number | undefined;
   /** How many compactions past the split were seen, learned from or not. */
   readonly auto1mSamples: number;
-  /** Context just after a compaction. */
+  /** Context of the first call after a compaction. */
   readonly post: number;
-  /** A compaction's own cost, in input tokens of the session's own model (the price factor then scales it with the saving). */
+  /** What a compaction costs besides reading the old context, in input tokens of the session's own model, with the longest summary possible. */
   readonly cost: number;
-  /** Where post and cost come from. */
+  /** The same with no summary at all: its length is not measured, so the truth lies between. */
+  readonly costLow: number;
+  /** Where post and the costs come from. */
   readonly source: Source;
   /** How many compactions they were learned from. */
   readonly samples: number;
@@ -28,14 +30,15 @@ export interface Constants {
 /**
  * The defaults, used below 5 compactions to learn from: this tool's own medians over one user's 7 days, measured 2026-12-26, rounded
  * to a thousand tokens. A default for a user with no history, not a universal: the learned constants always come first.
+ * The two costs are provisional: worked out from those medians, not yet measured on their own.
  */
-export const DEFAULTS: Constants = { auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 370_000, source: "default", samples: 627 };
+export const DEFAULTS: Constants = { auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 331_000, costLow: 144_000, source: "default", samples: 627 };
 
-/** Below this context, the advice is always to keep. */
-export const FLOOR = 150_000;
+/** Below this context, the advice is always to keep: a provisional guard on quality, since each compaction can lose details that tokens do not show. */
+export const FLOOR = 300_000;
 
-/** Below this estimated saving (reference input tokens), the advice is always to keep: a compaction can lose context. */
-export const MIN = 1_000_000;
+/** The advice is to keep unless the saving is over this: break-even. */
+export const MIN = 0;
 
 /** The four advices. */
 export type Advice = "keep" | "compact now" | "clear at next boundary" | "unknown";
@@ -56,28 +59,65 @@ export interface SessionState {
   readonly ended: boolean;
 }
 
-/** The estimate: calls left before the automatic compaction, and the saving of compacting now (reference tokens). */
+/** The context at which compacting every time costs least per call: a range, since the summary's length is not measured. */
+export interface Best {
+  /** With no summary at all. */
+  readonly low: number;
+  /** With the longest summary possible: the one the advice waits for. */
+  readonly high: number;
+}
+
+/** The estimate: calls left before the automatic compaction, the saving of compacting now (reference tokens), and the best context. */
 export interface Estimate {
   /** Calls left before the automatic trigger. */
   readonly calls: number;
-  /** Estimated saving, reference input tokens (negative when compacting now costs more than it saves). */
+  /** Estimated saving, reference input tokens (negative when waiting is cheaper). */
   readonly saving: number;
+  /** The best context to compact at, or undefined when there is none to find: no growth, or a trigger no higher than the context after. */
+  readonly best: Best | undefined;
+  /** Context added between two automatic compactions. */
+  readonly cycle: number;
+}
+
+/** The best context for one cost. A higher one makes compactions rarer, a lower one makes each call read less; at most the automatic trigger. */
+function bestOf(auto: number, post: number, cost: number, { cacheRead, growth }: SessionState): number {
+  return Math.min(auto, post + Math.sqrt((2 * (cost + cacheRead * post) * growth) / cacheRead));
 }
 
 /** The estimate for one session, or undefined when its trigger is unknown. */
 export function estimate(state: SessionState, known: Constants): Estimate | undefined {
+  const { ctx, growth, cacheRead } = state;
+  const { post, cost, costLow } = known;
   const auto = state.window1m ? known.auto1m : known.auto;
   if (auto === undefined) return undefined;
-  if (state.ctx >= auto || state.growth <= 0) return { calls: 0, saving: 0 };
-  // Without a compaction the context runs ctx + i x growth, with one post + i x growth: ctx - post less to read at each call.
-  const calls = Math.floor((auto - state.ctx) / state.growth);
-  return { calls, saving: state.factor * (state.cacheRead * (state.ctx - known.post) * calls - known.cost) };
+  if (growth <= 0 || auto <= post) return { calls: 0, saving: 0, best: undefined, cycle: auto - post };
+  const best: Best = { low: bestOf(auto, post, costLow, state), high: bestOf(auto, post, cost, state) };
+  // At the trigger or past it, nothing is left to save.
+  const left = Math.max(0, auto - ctx);
+  const calls = left / growth;
+  // Compacting now puts the whole future that many calls ahead of waiting. Waiting reads (ctx + auto) / 2 at each of them; being ahead is
+  // worth their average cost: (post + auto) / 2 read, and their share of one compaction at the trigger, (auto - post) / growth calls apart.
+  const perCall = (cacheRead * (ctx - post)) / 2 - ((cost + cacheRead * auto) * growth) / (auto - post);
+  // And a compaction now reads a smaller context than one at the trigger.
+  return { calls: Math.floor(calls), saving: state.factor * (calls * perCall + cacheRead * left), best, cycle: auto - post };
 }
 
 /** The advice for one session, with its estimate. */
-export function advise(state: SessionState, known: Constants, min: number, floor: number): { readonly advice: Advice; readonly estimate: Estimate | undefined } {
+export interface Advised {
+  /** The advice. */
+  readonly advice: Advice;
+  /** The estimate, or undefined when the trigger is unknown. */
+  readonly estimate: Estimate | undefined;
+  /** How many times more compactions than the automatic ones following this advice means, or undefined when it is to keep or unknown. */
+  readonly times: number | undefined;
+}
+
+/** The advice for one session: compact once the context reaches the best one and the floor, when that saves more than the minimum. */
+export function advise(state: SessionState, known: Constants, min: number, floor: number): Advised {
   const found = estimate(state, known);
-  if (found === undefined) return { advice: "unknown", estimate: undefined };
-  if (state.ctx < floor || found.saving < min) return { advice: "keep", estimate: found };
-  return { advice: state.ended ? "clear at next boundary" : "compact now", estimate: found };
+  if (found === undefined) return { advice: "unknown", estimate: undefined, times: undefined };
+  const { best, saving, cycle } = found;
+  const from = Math.max(best?.high ?? Infinity, floor);
+  if (state.ctx < from || saving <= min) return { advice: "keep", estimate: found, times: undefined };
+  return { advice: state.ended ? "clear at next boundary" : "compact now", estimate: found, times: cycle / (from - known.post) };
 }
