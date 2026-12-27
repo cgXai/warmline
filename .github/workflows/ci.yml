@@ -49,9 +49,8 @@ jobs:
           "$RUNNER_TEMP/outside/node_modules/.bin/warmline" --projects "$RUNNER_TEMP/none" --floor off --json | grep -F '"estimate": true'
   mutants:
     runs-on: ubuntu-latest
-    # About 8 minutes on the author's machine with one worker (2026-12-27, the files' runs added up). Not yet measured
-    # in CI: lower it once it is.
-    timeout-minutes: 45
+    # The job took 9 minutes on its first run in CI (2026-12-27).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
