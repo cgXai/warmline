@@ -49,8 +49,8 @@ export function userLine(content = "synthetic"): string {
   return JSON.stringify({ type: "user", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content } });
 }
 
-/** When every synthetic transcript last changed: a fixed time, so that no test depends on the machine's clock. */
-const CHANGED = new Date(Date.UTC(2026, 0, 1));
+/** When every synthetic transcript last changed: a fixed time, so that no test depends on the machine's clock, and no earlier than any test's own clock, so that all are recent. */
+const CHANGED = new Date(Date.UTC(2026, 0, 20, 12));
 
 /** Writes a synthetic transcript, last changed at that fixed time. */
 export function write(path: string, text: string): void {
