@@ -79,14 +79,15 @@ describe("the saving", () => {
 });
 
 describe("the guard on quality", () => {
-  it("keeps any context under 300k unless the user lowers --floor", async () => {
-    expect(await report(299_999, 1200)).toEqual(row({ advice: "keep", timesCompactions: null }));
-    expect(await report(300_000, 1200)).toEqual(row({ advice: "compact now" }));
+  it("keeps every context until the user sets a floor, and then keeps those under it", async () => {
+    expect(await report(300_000, 1200)).toEqual(row({ advice: "keep", timesCompactions: null }));
+    expect(await report(299_999, 1200, "--floor", "300000")).toEqual(row({ advice: "keep", timesCompactions: null }));
+    expect(await report(300_000, 1200, "--floor", "300000")).toEqual(row({ advice: "compact now" }));
   });
 
   it("tells beside each compact now how many times more compactions following it means", async () => {
     // At the best context, 267000 / 95499; at the floor, 267000 / 200000
     expect(await report(310_000, 1200, "--floor", "0")).toEqual(row({ timesCompactions: near(2.796, 3) }));
-    expect(await report(310_000, 1200)).toEqual(row({ timesCompactions: near(1.335, 3) }));
+    expect(await report(310_000, 1200, "--floor", "300000")).toEqual(row({ timesCompactions: near(1.335, 3) }));
   });
 });

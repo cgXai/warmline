@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, FLOOR, MIN, advise, estimate } from "../src/model.ts";
+import { DEFAULTS, MIN, advise, estimate } from "../src/model.ts";
 import type { Constants, SessionState } from "../src/model.ts";
 import { near } from "./helpers.ts";
 
@@ -15,7 +15,6 @@ const BEST = { low: 160_000, high: 180_000 };
 describe("the estimate", () => {
   it("has cited defaults: one user, 7 days, 628 automatic compactions", () => {
     expect(DEFAULTS).toEqual({ auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 344_000, costLow: 150_000, source: "default", samples: 627 });
-    expect(FLOOR).toBe(300_000);
     expect(MIN).toBe(0);
   });
 
@@ -67,6 +66,17 @@ describe("the estimate", () => {
 });
 
 describe("the advice", () => {
+  it("never advises to compact without a floor: the sessions compact by themselves", () => {
+    for (const ctx of [180_000, 200_000, 299_999]) expect(advise({ ...opus, ctx }, KNOWN, 0, undefined)).toMatchObject({ advice: "keep", times: undefined });
+    expect(advise(opus, KNOWN, 0, undefined).estimate).toEqual(estimate(opus, KNOWN));
+  });
+
+  it("still advises a clear without a floor, from the best context, for a session the user says has ended", () => {
+    expect(advise({ ...opus, ctx: 179_999, ended: true }, KNOWN, 0, undefined).advice).toBe("keep");
+    expect(advise({ ...opus, ctx: 180_000, ended: true }, KNOWN, 0, undefined)).toMatchObject({ advice: "clear at next boundary", times: 2.5 });
+    expect(advise({ ...opus, ctx: 199_999, ended: true }, KNOWN, 0, 200_000).advice).toBe("keep");
+  });
+
   it("compacts from the best context's higher end, and keeps one under it", () => {
     expect(advise({ ...opus, ctx: 179_999 }, KNOWN, 0, 0)).toMatchObject({ advice: "keep", times: undefined });
     expect(advise({ ...opus, ctx: 180_000 }, KNOWN, 0, 0)).toMatchObject({ advice: "compact now", times: 2.5 });

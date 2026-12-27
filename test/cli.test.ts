@@ -56,7 +56,7 @@ async function report(root: string, ...flags: string[]): Promise<Report> {
 
 describe("the table", () => {
   it("shows each session, largest context first, labelled as estimates (golden)", async () => {
-    const { status, out, err } = await runOn(projects(THREE), NOW);
+    const { status, out, err } = await runOn(projects(THREE), NOW, "--floor", "300000");
     expect(err).toBe("");
     expect(status).toBe(0);
     expect(out).toBe(`Read: 3 transcripts, those changed in the last 7 days; the constants are learned from their compactions of those days.
@@ -77,6 +77,14 @@ unknown: the automatic trigger past 500k was not learned (it takes 5 compactions
 `);
   });
 
+  it("gives no early advice by default, and says how to ask for it", async () => {
+    const { out } = await runOn(projects(THREE), NOW);
+    expect(out).toContain("| project-large | 320 | 0.50 | 3 | 94 | 0.46 | 156-184 | keep |\n");
+    expect(out).toContain("\nNo early advice by default: the sessions compact by themselves. --floor TOKENS asks for it from that context on, --floor 0 from the best context.\n");
+    expect((await runOn(projects(THREE), NOW, "--floor", "0")).out).not.toContain("No early advice");
+    expect(await report(projects(THREE))).toMatchObject({ floor: null, sessions: [{ advice: "unknown" }, { advice: "keep" }, { advice: "keep" }] });
+  });
+
   it("says so when no session is active", async () => {
     const { status, out } = await runOn(projects({}), NOW);
     expect(status).toBe(0);
@@ -92,7 +100,7 @@ unknown: the automatic trigger past 500k was not learned (it takes 5 compactions
 
 describe("the JSON", () => {
   it("holds the same fields, the constants with their sources, and the estimate label (golden)", async () => {
-    const { status, out } = await runOn(projects(THREE), NOW, "--json");
+    const { status, out } = await runOn(projects(THREE), NOW, "--json", "--floor", "300000");
     expect(status).toBe(0);
     expect(out.endsWith("}\n")).toBe(true);
     expect(JSON.parse(out)).toStrictEqual({
@@ -110,6 +118,7 @@ describe("the JSON", () => {
       },
       read: { transcripts: 3, days: 7 },
       malformed: 0,
+      floor: 300_000,
       sessions: [
         { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, best: null, advice: "unknown", timesCompactions: null },
         { session: "project-large", context: 320_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 94, saving: near(455_565.54, 2), best: { low: near(155_677.64, 2), high: near(183_546.39, 2) }, advice: "compact now", timesCompactions: near(1.335, 9) },
@@ -199,7 +208,7 @@ describe("the flags", () => {
 
   it("--ended, repeatable, turns compact now into clear at next boundary for the session it names", async () => {
     const root = projects({ alpha: session([321_500, 322_000]), beta: session([320_500, 321_000]), gamma: session([319_500, 320_000]) });
-    const got = await report(root, "--ended", "alpha", "--ended", "gamma");
+    const got = await report(root, "--floor", "0", "--ended", "alpha", "--ended", "gamma");
     expect(got.sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "compact now", "clear at next boundary"]);
   });
 
@@ -209,11 +218,16 @@ describe("the flags", () => {
     expect(err).toBe("warmline: --ended names that match no active session: 2\n");
   });
 
+  it("--ended works without a floor, for the session it names alone", async () => {
+    const root = projects({ alpha: session([321_500, 322_000]), beta: session([320_500, 321_000]) });
+    expect((await report(root, "--ended", "alpha")).sessions.map((row) => row.advice)).toEqual(["clear at next boundary", "keep"]);
+  });
+
   it("--min and --floor move the thresholds, in tokens", async () => {
     // 0.2M saved; best context 218k
     const root = projects({ alpha: session([319_000, 320_000]) });
-    expect((await report(root, "--min", "197065")).sessions[0]?.advice).toBe("compact now");
-    expect((await report(root, "--min", "197066")).sessions[0]?.advice).toBe("keep");
+    expect((await report(root, "--floor", "0", "--min", "197065")).sessions[0]?.advice).toBe("compact now");
+    expect((await report(root, "--floor", "0", "--min", "197066")).sessions[0]?.advice).toBe("keep");
     expect((await report(root, "--floor", "320000")).sessions[0]?.advice).toBe("compact now");
     expect((await report(root, "--floor", "320001")).sessions[0]?.advice).toBe("keep");
   });

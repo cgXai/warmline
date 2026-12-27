@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FLOOR } from "../src/model.ts";
 
 /** A file of the package, as text. */
 function text(name: string): string {
@@ -31,9 +30,9 @@ describe("the package", () => {
     expect(text("LICENSE-APACHE")).toContain("Version 2.0, January 2004");
   });
 
-  it("has a README that gives its version and the default floor", () => {
+  it("has a README that gives its version and says there is no early advice by default", () => {
     expect(manifest).toMatchObject({ version: matching(/^\d+\.\d+\.\d+-alpha\.\d+$/) });
     expect(text("README.md")).toContain(`alpha (${/"version": "([^"]+)"/.exec(text("package.json"))?.[1] ?? "none"})`);
-    expect(text("README.md")).toContain(`(default ${FLOOR.toLocaleString("en-US")})`);
+    expect(text("README.md")).toContain("no early advice by default");
   });
 });
