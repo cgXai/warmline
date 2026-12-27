@@ -69,12 +69,18 @@ export interface Printed {
   readonly err: string;
 }
 
-/** Runs the command on a projects folder at a given time, and gathers what it prints. */
+/** Runs the command on a projects folder at a given time, with no config file, and gathers what it prints. */
 export async function runOn(root: string, now: number, ...argv: string[]): Promise<Printed> {
+  return runConfigured(root, now, join(root, "no-config.json"), ...argv);
+}
+
+/** The same, with that config file. */
+export async function runConfigured(root: string, now: number, config: string, ...argv: string[]): Promise<Printed> {
   let [out, err] = ["", ""];
   const status = await run(argv, {
     now,
     projects: root,
+    config,
     out: (text) => {
       out += text;
     },

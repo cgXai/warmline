@@ -4,14 +4,14 @@ import ts from "typescript";
 /** The modules src may import, with the names allowed from each ("any" when nothing in it reads or writes the disk or the network). */
 const ALLOWED: Readonly<Record<string, readonly string[] | "any">> = {
   "node:fs": ["createReadStream"],
-  "node:fs/promises": ["readdir", "stat"],
+  "node:fs/promises": ["readFile", "readdir", "stat"],
   "node:os": ["homedir"],
   "node:path": "any",
   "node:util": ["parseArgs"],
 };
 
-/** The names that reach the network, load a module or run code without an import, and the option that could open a stream for writing. */
-const REFUSED = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest", "require", "eval", "Function", "globalThis", "global", "getBuiltinModule", "binding", "dlopen", "flags"];
+/** The names that reach the network, load a module or run code without an import, and the options that could open a file for writing. */
+const REFUSED = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest", "require", "eval", "Function", "globalThis", "global", "getBuiltinModule", "binding", "dlopen", "flags", "flag"];
 
 /** What one import or re-export declaration takes that is not allowed. */
 function refusedFrom(node: ts.ImportDeclaration | ts.ExportDeclaration): string[] {

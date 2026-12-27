@@ -33,11 +33,12 @@ describe("the source is read-only and local", () => {
     'new WebSocket("wss://example.org");',
     'globalThis["fet" + "ch"]("https://example.org");',
     'createReadStream(path, { flags: "w" });',
+    'await readFile(path, { flag: "w+" });',
   ])("the scan catches a planted %s", (planted) => {
     expect(violations(planted)).not.toEqual([]);
   });
 
   it("the scan lets the reading imports pass", () => {
-    expect(violations('import { createReadStream } from "node:fs";\nimport { readdir, stat } from "node:fs/promises";\nimport { join } from "node:path";\nimport type { Call } from "./segment.ts";')).toEqual([]);
+    expect(violations('import { createReadStream } from "node:fs";\nimport { readFile, readdir, stat } from "node:fs/promises";\nimport { join } from "node:path";\nimport type { Call } from "./segment.ts";')).toEqual([]);
   });
 });

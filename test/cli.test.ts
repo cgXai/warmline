@@ -82,7 +82,7 @@ unknown: the automatic trigger past 500k was not learned (it takes 5 compactions
     expect(out).toContain("| project-large | 320 | 0.50 | 3 | 94 | 0.46 | 156-184 | keep |\n");
     expect(out).toContain("\nNo early advice by default: the sessions compact by themselves. --floor TOKENS asks for it from that context on, --floor 0 from the best context.\n");
     expect((await runOn(projects(THREE), NOW, "--floor", "0")).out).not.toContain("No early advice");
-    expect(await report(projects(THREE))).toMatchObject({ floor: null, sessions: [{ advice: "unknown" }, { advice: "keep" }, { advice: "keep" }] });
+    expect(await report(projects(THREE))).toMatchObject({ sessions: [{ advice: "unknown", floor: null }, { advice: "keep", floor: null }, { advice: "keep", floor: null }] });
   });
 
   it("says so when no session is active", async () => {
@@ -118,11 +118,10 @@ describe("the JSON", () => {
       },
       read: { transcripts: 3, days: 7 },
       malformed: 0,
-      floor: 300_000,
       sessions: [
-        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, best: null, advice: "unknown", timesCompactions: null },
-        { session: "project-large", context: 320_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 94, saving: near(455_565.54, 2), best: { low: near(155_677.64, 2), high: near(183_546.39, 2) }, advice: "compact now", timesCompactions: near(1.335, 9) },
-        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: near(-341_042.88, 2), best: { low: near(178_740.08, 2), high: near(218_152.44, 2) }, advice: "keep", timesCompactions: null },
+        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, best: null, advice: "unknown", timesCompactions: null, floor: null },
+        { session: "project-large", context: 320_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 94, saving: near(455_565.54, 2), best: { low: near(155_677.64, 2), high: near(183_546.39, 2) }, advice: "compact now", timesCompactions: near(1.335, 9), floor: 300_000 },
+        { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: near(-341_042.88, 2), best: { low: near(178_740.08, 2), high: near(218_152.44, 2) }, advice: "keep", timesCompactions: null, floor: 300_000 },
       ],
     });
   });
@@ -235,14 +234,14 @@ describe("the flags", () => {
   it("--help prints the usage", async () => {
     const { status, out } = await runOn(join(tmpdir(), "warmline-no-such-folder"), NOW, "--help");
     expect(status).toBe(0);
-    expect(out).toBe(`Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS] [--floor TOKENS]
-                [--learn-days DAYS] [--anonymise] [--json] [--help]
+    expect(out).toBe(`Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS]
+                [--floor off|TOKENS|PERCENT%] [--learn-days DAYS] [--anonymise] [--json] [--help]
 Estimates, for each Claude Code session with a call in the last hour, whether compacting it now would save tokens.
-It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
+It reads the transcripts in ~/.claude/projects (or DIR) and its settings in ~/.config/warmline/config.json, and writes nothing.
 `);
   });
 
-  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--min", " "]], [["--floor=-1"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
+  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--min", " "]], [["--floor=-1"]], [["--floor", ""]], [["--floor", "low"]], [["--floor", "101%"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
     const { status, out, err } = await runOn(projects({}), NOW, ...flags);
     expect(status).toBe(64);
     expect(out).toBe("");
@@ -251,12 +250,13 @@ It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
 
   it("names the flag whose value is no number", async () => {
     expect((await runOn(projects({}), NOW, "--min", "lots")).err).toContain("warmline: --min takes a number, 0 or more\n");
+    expect((await runOn(projects({}), NOW, "--floor", "low")).err).toContain('warmline: --floor takes "off", a number of tokens, or a percentage up to "100%"\n');
   });
 });
 
 describe("unreadable input", () => {
   it("does not take any other failure for one", async () => {
-    const io = { now: NOW, projects: projects({}), out: (): never => { throw new Error("closed pipe"); }, err: (): void => undefined };
+    const io = { now: NOW, projects: projects({}), config: join(tmpdir(), "warmline-no-such-config.json"), out: (): never => { throw new Error("closed pipe"); }, err: (): void => undefined };
     await expect(run([], io)).rejects.toThrow("closed pipe");
   });
 
