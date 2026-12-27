@@ -106,7 +106,8 @@ export function isOff({ floor, models }: Floors): boolean {
 
 /** The floor of a session in tokens, from its model's string and its automatic trigger, or undefined for none. */
 export function floorFor({ floor, models }: Floors, model: string, trigger: number | undefined): number | undefined {
-  const own = models.get(nameOf(model) ?? "") ?? floor;
+  const name = nameOf(model);
+  const own = (name === undefined ? undefined : models.get(name)) ?? floor;
   if (own === "off") return undefined;
   if ("tokens" in own) return own.tokens;
   return trigger === undefined ? undefined : own.share * trigger;

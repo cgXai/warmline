@@ -49,6 +49,7 @@ describe("a floor's forms", () => {
     expect(floorOf(250_000)).toEqual({ tokens: 250_000 });
     expect(floorOf("80%")).toEqual({ share: 0.8 });
     expect(floorOf("62.5%")).toEqual({ share: 0.625 });
+    expect(floorOf("6.25%")).toEqual({ share: 0.0625 });
     expect(floorOf("100%")).toEqual({ share: 1 });
   });
 

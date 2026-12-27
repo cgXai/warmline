@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     allowOnly: false,
+    // Only a hang reaches it: a slow machine must never fail correct code.
+    testTimeout: 60_000,
     include: ["test/**/*.test.ts"],
     coverage: {
       provider: "v8",

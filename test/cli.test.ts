@@ -1,9 +1,8 @@
-import { chmodSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { run } from "../src/cli/run.ts";
-import { calls, compaction, line, near, projects, runOn } from "./helpers.ts";
+import { calls, compaction, line, near, projects, runOn, write } from "./helpers.ts";
 
 /** The clock of these tests. */
 const NOW = Date.UTC(2026, 0, 1, 12);
@@ -163,8 +162,8 @@ describe("which sessions", () => {
 
   it("tells apart the transcripts of one folder, the larger first", async () => {
     const root = projects({ alpha: session([100_000]) });
-    writeFileSync(join(root, "alpha", "zeta.jsonl"), session([120_000]).join("\n"));
-    writeFileSync(join(root, "alpha", "eta.jsonl"), session([110_000]).join("\n"));
+    write(join(root, "alpha", "zeta.jsonl"), session([120_000]).join("\n"));
+    write(join(root, "alpha", "eta.jsonl"), session([110_000]).join("\n"));
     expect((await report(root)).sessions.map((row) => [row.session, row.context])).toEqual([["alpha", 120_000], ["alpha (2)", 110_000], ["alpha (3)", 100_000]]);
   });
 
@@ -200,7 +199,7 @@ describe("the flags", () => {
   it("--now sets the clock, in seconds; --projects the folder", async () => {
     const root = projects(THREE);
     expect((await report(root, "--now", String(NOW / 1000 + 7200))).sessions).toEqual([]);
-    const { status, out } = await runOn(join(tmpdir(), "warmline-no-such-folder"), 0, "--projects", root, "--now", String(NOW / 1000));
+    const { status, out } = await runOn(join(projects({}), "missing"), 0, "--projects", root, "--now", String(NOW / 1000));
     expect(status).toBe(0);
     expect(out).toContain("| project-large | 320 |");
   });
@@ -232,7 +231,7 @@ describe("the flags", () => {
   });
 
   it("--help prints the usage", async () => {
-    const { status, out } = await runOn(join(tmpdir(), "warmline-no-such-folder"), NOW, "--help");
+    const { status, out } = await runOn(join(projects({}), "missing"), NOW, "--help");
     expect(status).toBe(0);
     expect(out).toBe(`Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS]
                 [--floor off|TOKENS|PERCENT%] [--learn-days DAYS] [--anonymise] [--json] [--help]
@@ -241,7 +240,7 @@ It reads the transcripts in ~/.claude/projects (or DIR) and its settings in ~/.c
 `);
   });
 
-  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--min", " "]], [["--floor=-1"]], [["--floor", ""]], [["--floor", "low"]], [["--floor", "101%"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
+  it.each([[["--nope"]], [["extra"]], [["--now", "soon"]], [["--min", ""]], [["--min", " "]], [["--min=-1"]], [["--floor=-1"]], [["--floor", "3e5"]], [["--floor", ""]], [["--floor", "low"]], [["--floor", "101%"]], [["--learn-days", "Infinity"]]])("bad usage %j exits 64 with the usage", async (flags) => {
     const { status, out, err } = await runOn(projects({}), NOW, ...flags);
     expect(status).toBe(64);
     expect(out).toBe("");
@@ -256,12 +255,12 @@ It reads the transcripts in ~/.claude/projects (or DIR) and its settings in ~/.c
 
 describe("unreadable input", () => {
   it("does not take any other failure for one", async () => {
-    const io = { now: NOW, projects: projects({}), config: join(tmpdir(), "warmline-no-such-config.json"), out: (): never => { throw new Error("closed pipe"); }, err: (): void => undefined };
+    const io = { now: NOW, projects: projects({}), config: join(projects({}), "missing"), out: (): never => { throw new Error("closed pipe"); }, err: (): void => undefined };
     await expect(run([], io)).rejects.toThrow("closed pipe");
   });
 
   it("exits 2 and names the missing folder", async () => {
-    const root = join(tmpdir(), "warmline-no-such-folder");
+    const root = join(projects({}), "missing");
     expect(await runOn(root, NOW)).toEqual({ status: 2, out: "", err: `warmline: cannot read ${root} (ENOENT)\n` });
   });
 

@@ -1,5 +1,5 @@
 /** Synthetic transcripts: usage-only assistant lines, never copied from a real transcript. */
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -49,12 +49,21 @@ export function userLine(content = "synthetic"): string {
   return JSON.stringify({ type: "user", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content } });
 }
 
+/** When every synthetic transcript last changed: a fixed time, so that no test depends on the machine's clock. */
+const CHANGED = new Date(Date.UTC(2026, 0, 1));
+
+/** Writes a synthetic transcript, last changed at that fixed time. */
+export function write(path: string, text: string): void {
+  writeFileSync(path, text);
+  utimesSync(path, CHANGED, CHANGED);
+}
+
 /** A fresh projects folder holding the given session folders, each with one transcript of the given lines. */
 export function projects(sessions: Readonly<Record<string, readonly string[]>>): string {
   const root = mkdtempSync(join(tmpdir(), "warmline-test-"));
   for (const [folder, lines] of Object.entries(sessions)) {
     mkdirSync(join(root, folder), { recursive: true });
-    writeFileSync(join(root, folder, "session.jsonl"), lines.map((text) => text + "\n").join(""));
+    write(join(root, folder, "session.jsonl"), lines.map((text) => text + "\n").join(""));
   }
   return root;
 }

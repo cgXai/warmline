@@ -186,7 +186,7 @@ describe("one transcript", () => {
   });
 
   it("fails on a file it cannot open", async () => {
-    await expect(readCalls(join(tmpdir(), "warmline-no-such-file.jsonl"))).rejects.toThrow("ENOENT");
+    await expect(readCalls(join(projects({}), "missing"))).rejects.toThrow("ENOENT");
   });
 });
 
@@ -200,12 +200,12 @@ describe("the transcripts of a projects folder", () => {
     writeFileSync(join(root, "alpha", "session", "subagents", "agent.jsonl"), "");
     writeFileSync(join(root, "alpha", "another.jsonl"), "");
     const found = await listTranscripts(root);
-    expect(found).toHaveLength(3);
-    expect(found.map(({ folder, path }) => ({ folder, path }))).toEqual(expect.arrayContaining([
+    // In the names' order, on every system: which copy of a call or which of two equal sessions comes first rests on it.
+    expect(found.map(({ folder, path }) => ({ folder, path }))).toEqual([
       { folder: "alpha", path: join(root, "alpha", "another.jsonl") },
       { folder: "alpha", path: join(root, "alpha", "session.jsonl") },
       { folder: "beta", path: join(root, "beta", "session.jsonl") },
-    ]));
+    ]);
   });
 
   it("carry the time they last changed", async () => {
@@ -216,6 +216,6 @@ describe("the transcripts of a projects folder", () => {
   });
 
   it("fail when the folder is missing", async () => {
-    await expect(listTranscripts(join(tmpdir(), "warmline-no-such-folder"))).rejects.toThrow("ENOENT");
+    await expect(listTranscripts(join(projects({}), "missing"))).rejects.toThrow("ENOENT");
   });
 });

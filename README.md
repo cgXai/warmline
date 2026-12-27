@@ -44,6 +44,8 @@ With no floor, warmline still advises a clear for a session you name with `--end
 
 Beside each advice to compact, warmline prints how many times more compactions following it means, compared with the automatic ones. `--floor 0` gives the advice that is best for tokens alone. The higher the floor, the fewer the extra compactions, and the smaller the saving.
 
+In `--json`, each session has the table's fields, `timesCompactions` (the same number, or `null`) and `floor`: the floor you set for that session, in tokens, whatever the advice. `floor` is `null` only when none applies: it is off, or it is a percentage of a trigger that is unknown.
+
 ## Options
 
 | Option | Meaning |
@@ -168,18 +170,8 @@ CI runs both on every push to `main` and every pull request.
 ### Test notes
 
 - **The source scan** (`test/source.test.ts`) refuses any import or name in `src` that could reach the network, write a file or start a process. `pnpm test` runs it. The mutation run leaves it out (`vitest.mutants.config.ts`), because Stryker writes its own helper code into every module of `src`, and the scan rightly refuses that code. No mutant is counted as killed by the scan.
-- **Mutation testing** changes one small thing at a time in `src` and expects a test to fail. Many of these changes do not compile under the strict types. They say nothing about the tests, so read that column before the last one. The proof for `src/errors.ts` is thin: one change was really tested.
-
-  | File | Changes | Did not compile | Caught by a test | Survived |
-  |---|---|---|---|---|
-  | `src/errors.ts` | 7 | 6 | 1 | 0 |
-  | `src/model.ts` | 70 | 26 | 44 | 0 |
-  | `src/prices.ts` | 58 | 35 | 23 | 0 |
-  | `src/segment.ts` | 158 | 65 | 93 | 0 |
-  | `src/reader.ts` | 220 | 95 | 125 | 0 |
-  | `src/cli/run.ts` | 217 | 80 | 137 | 0 |
-
-  Ten changes survived the first runs. Seven showed a missing test, now written; three changed nothing a user could see, and that code was simplified. `src/cli/bin.ts`, which only connects the real clock, folder and output, is left out of both mutation testing and coverage.
+- **Mutation testing** changes one small thing at a time in `src` and expects a test to fail. CI fails if any change survives or times out. Many of these changes do not compile under the strict types, and those say nothing about the tests. The proof for `src/errors.ts` is thin: only one of its changes compiles. `src/cli/bin.ts`, which only connects the real clock, folders and output, is left out of both mutation testing and coverage.
+- **The tests' verdict rests on the code alone.** They use a fixed clock, fixed file dates and synthetic files, with nothing random in what they check. The dependencies' published advisories change from day to day, so CI looks them up each week, not on a push.
 - **Memory of a mutation run**, one worker, summed over its processes: 0.9 to 1.7 GiB. Two runs of nearly the same file differed by about 100 MiB. For `src/cli/run.ts`, smaller line ranges did not lower the peak, but capping each Node.js process's heap did, from about 1.6 to 1.0 GiB. The capped runs of that file had no timeout and no crash: its changes that did not compile all carry a TypeScript error. The cap changes when memory is freed, not which changes are tested: `NODE_OPTIONS=--max-old-space-size=512 pnpm mutants --concurrency 1`.
 - **The privacy tests were tried on three planted leaks**: message contents or a compaction mark's other fields printed in the session column, and `--anonymise` printing the folder name. They failed on each, and passed on the untouched code.
 
