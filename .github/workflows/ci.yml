@@ -1,0 +1,64 @@
+# The checks of every push and pull request: types, lint, tests at 100% coverage and the build, on macOS and Linux; the
+# packed package, which must hold exactly its files and run as a user installs it; and the mutation tests, which fail on
+# any surviving mutant (stryker.config.json's thresholds.break is 100). Nothing is published here.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+# One run per branch: a newer push replaces the run of an older one, but on main, where every commit keeps its own.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # The floor package.json's engines names, and the current LTS.
+        node: [22.18.0, 26.15.1]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Its version is package.json's packageManager: one source.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: No known advisory in any dependency, development tools included
+        run: pnpm audit
+      - run: pnpm check
+      - run: pnpm build
+      - name: The packed package holds exactly its files, and runs once installed
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          tar -tzf "$RUNNER_TEMP"/warmline-*.tgz | LC_ALL=C sort > "$RUNNER_TEMP/files"
+          printf 'package/%s\n' LICENSE-APACHE LICENSE-MIT README.md dist/cli/bin.js dist/cli/run.js dist/errors.js dist/model.js dist/prices.js dist/reader.js dist/segment.js package.json | diff - "$RUNNER_TEMP/files"
+          npm install --offline --prefix "$RUNNER_TEMP/outside" "$RUNNER_TEMP"/warmline-*.tgz
+          mkdir "$RUNNER_TEMP/none"
+          "$RUNNER_TEMP/outside/node_modules/.bin/warmline" --projects "$RUNNER_TEMP/none" --json | grep -F '"estimate": true'
+  mutants:
+    runs-on: ubuntu-latest
+    # About 8 minutes on the author's machine with one worker (2026-12-27, the files' runs added up). Not yet measured
+    # in CI: lower it once it is.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.18.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm mutants
