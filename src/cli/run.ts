@@ -1,8 +1,11 @@
 /** The command line: parses the flags, reads the transcripts, prints the table or the JSON. */
 
+import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { ConfigError, FORMS, OFF, floorFor, floorOf, isOff, parseConfig } from "../config.ts";
+import type { Floor, Floors } from "../config.ts";
 import { codeOf, messageOf } from "../errors.ts";
-import { MIN, advise } from "../model.ts";
+import { MIN, advise, triggerOf } from "../model.ts";
 import type { Advice, Best, Constants } from "../model.ts";
 import { PRICE_SOURCE, factorOf, priceOf } from "../prices.ts";
 import { listTranscripts, readCalls } from "../reader.ts";
@@ -15,6 +18,8 @@ export interface Io {
   readonly now: number;
   /** The default projects folder. */
   readonly projects: string;
+  /** The user's config file, there or not. */
+  readonly config: string;
   /** Writes to standard output. */
   readonly out: (text: string) => void;
   /** Writes to standard error. */
@@ -22,10 +27,10 @@ export interface Io {
 }
 
 /** The usage text. */
-const USAGE = `Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS] [--floor TOKENS]
-                [--learn-days DAYS] [--anonymise] [--json] [--help]
+const USAGE = `Usage: warmline [--projects DIR] [--now EPOCH_SECONDS] [--ended SESSION]... [--min TOKENS]
+                [--floor off|TOKENS|PERCENT%] [--learn-days DAYS] [--anonymise] [--json] [--help]
 Estimates, for each Claude Code session with a call in the last hour, whether compacting it now would save tokens.
-It reads the transcripts in ~/.claude/projects (or DIR) and writes nothing.
+It reads the transcripts in ~/.claude/projects (or DIR) and its settings in ~/.config/warmline/config.json, and writes nothing.
 `;
 
 /** The estimate's formula, printed with every estimate. */
@@ -38,7 +43,7 @@ const BEST = "best context = after + square root of (2 x (cost + cache-read rati
 /** What no estimate counts. */
 const TOKENS_ONLY = "Tokens only: what a compaction loses is not counted, and following this advice means more compactions.";
 
-/** What the table says when no floor is given. */
+/** What the table says when every floor is off. */
 const NO_FLOOR = "No early advice by default: the sessions compact by themselves. --floor TOKENS asks for it from that context on, --floor 0 from the best context.";
 
 /** A session is active for an hour after its last call. */
@@ -57,8 +62,8 @@ interface Flags {
   readonly ended: readonly string[];
   /** The saving a compaction must be over. */
   readonly min: number;
-  /** The least context worth one, or undefined for no early advice. */
-  readonly floor: number | undefined;
+  /** The floor for every session, or undefined to take the config file's. */
+  readonly floor: Floor | undefined;
   /** How many days of transcripts the constants are learned from. */
   readonly learnDays: number;
   /** Whether names and paths are hidden. */
@@ -103,6 +108,19 @@ interface Row {
   readonly advice: Advice;
   /** How many times more compactions following it means, or null when it is not to compact. */
   readonly timesCompactions: number | null;
+  /** The floor it was held to, tokens, or null for none. */
+  readonly floor: number | null;
+}
+
+/**
+ * The floor a flag gives.
+ * @throws {Error} when it has none of a floor's forms
+ */
+function floorFlag(given: string | undefined): Floor | undefined {
+  if (given === undefined) return undefined;
+  const floor = floorOf(/^\d+$/.test(given) ? Number(given) : given);
+  if (floor === undefined) throw new Error(`--floor takes ${FORMS}`);
+  return floor;
 }
 
 /**
@@ -116,7 +134,7 @@ function flagsOf(argv: readonly string[], io: Io): Flags {
     args: [...argv],
     options: { projects: text, now: text, ended: { type: "string", multiple: true, default: [] }, min: text, floor: text, "learn-days": text, anonymise: yes, json: yes, help: yes },
   });
-  const number = <T extends number | undefined>(name: "now" | "min" | "floor" | "learn-days", fallback: T): number | T => {
+  const number = (name: "now" | "min" | "learn-days", fallback: number): number => {
     const given = values[name];
     if (given === undefined) return fallback;
     const value = given.trim() === "" ? NaN : Number(given);
@@ -128,7 +146,7 @@ function flagsOf(argv: readonly string[], io: Io): Flags {
     now: number("now", io.now / 1000) * 1000,
     ended: values.ended,
     min: number("min", MIN),
-    floor: number("floor", undefined),
+    floor: floorFlag(values.floor),
     learnDays: number("learn-days", 7),
     anonymise: values.anonymise,
     json: values.json,
@@ -206,6 +224,22 @@ async function gather(asked: Flags): Promise<Gathered> {
   return { active: active.sort((left, right) => right.segment.ctx - left.segment.ctx), known: learn(compactions), read: { transcripts: recent.length, days: asked.learnDays, malformed } };
 }
 
+/**
+ * The floors asked for: the flag's for every session, or else the config file's, or else none.
+ * @throws {Unreadable} when there is a config file and it cannot be read
+ * @throws {ConfigError} when it says something warmline does not understand
+ */
+async function floorsOf(asked: Flags, io: Io): Promise<Floors> {
+  if (asked.floor !== undefined) return { ...OFF, floor: asked.floor };
+  try {
+    return parseConfig(await readFile(io.config, "utf8"));
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    if (codeOf(error) === "ENOENT") return OFF;
+    throw new Unreadable(io.config, error);
+  }
+}
+
 /** The active sessions' names: the folder's, numbered from its second transcript on. */
 function namesOf(active: readonly Active[]): string[] {
   const seen = new Map<string, number>();
@@ -217,18 +251,19 @@ function namesOf(active: readonly Active[]): string[] {
 }
 
 /** One session's row. */
-function rowOf(one: Active, session: string, ended: boolean, known: Constants, asked: Flags): Row {
+function rowOf(one: Active, session: string, ended: boolean, known: Constants, min: number, floors: Floors): Row {
   const { ctx, growth, calls } = one.segment;
   const price = priceOf(one.model, ctx);
+  const floor = price === undefined ? undefined : floorFor(floors, one.model, triggerOf(one.window1m, known));
   const { advice, estimate, times } =
     price === undefined
       ? { advice: "unknown" as const, estimate: undefined, times: undefined }
-      : advise({ ctx, growth, window1m: one.window1m, cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, asked.min, asked.floor);
-  return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, best: estimate?.best ?? null, advice, timesCompactions: times ?? null };
+      : advise({ ctx, growth, window1m: one.window1m, cacheRead: price.cacheRead, factor: factorOf(price), ended }, known, min, floor);
+  return { session, context: ctx, growth, callsSinceCompaction: calls, callsToAuto: estimate?.calls ?? null, saving: estimate?.saving ?? null, best: estimate?.best ?? null, advice, timesCompactions: times ?? null, floor: floor ?? null };
 }
 
 /** The JSON output. */
-function jsonOf(rows: readonly Row[], known: Constants, read: Read, floor: number | undefined): string {
+function jsonOf(rows: readonly Row[], known: Constants, read: Read): string {
   const { auto, autoSource, autoSamples, auto1m, auto1mSamples, post, cost, costLow, source, samples } = known;
   const constants = {
     auto: { value: auto, source: autoSource, samples: autoSamples },
@@ -237,7 +272,7 @@ function jsonOf(rows: readonly Row[], known: Constants, read: Read, floor: numbe
     cost: { value: cost, source, samples },
     costLow: { value: costLow, source, samples },
   };
-  return `${JSON.stringify({ estimate: true, formula: FORMULA, bestContext: BEST, note: TOKENS_ONLY, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, floor: floor ?? null, sessions: rows }, null, 2)}\n`;
+  return `${JSON.stringify({ estimate: true, formula: FORMULA, bestContext: BEST, note: TOKENS_ONLY, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, sessions: rows }, null, 2)}\n`;
 }
 
 /** Tokens in thousands. */
@@ -246,7 +281,7 @@ function thousands(tokens: number): string {
 }
 
 /** The table output. */
-function tableOf(rows: readonly Row[], known: Constants, read: Read, floor: number | undefined): string {
+function tableOf(rows: readonly Row[], known: Constants, read: Read, off: boolean): string {
   const lines = rows.map((row) => {
     const saving = row.saving === null ? "-" : (row.saving / 1e6).toFixed(2);
     const best = row.best === null ? "-" : `${thousands(row.best.low)}-${thousands(row.best.high)}`;
@@ -264,7 +299,7 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read, floor: numb
     ...lines,
     "",
     ...(rows.length === 0 ? ["No session made a call in the last hour."] : []),
-    ...(floor === undefined ? [NO_FLOOR] : []),
+    ...(off ? [NO_FLOOR] : []),
     TOKENS_ONLY,
     `ESTIMATE: ${FORMULA}.`,
     `ESTIMATE: ${BEST}. A range: the summary's length is not measured; the advice waits for the higher end.`,
@@ -279,15 +314,16 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read, floor: numb
 
 /** Advises, once the flags are known. */
 async function print(asked: Flags, io: Io): Promise<number> {
+  const floors = await floorsOf(asked, io);
   const { active, known, read } = await gather(asked);
   const names = namesOf(active);
   const rows = active.map((one, i) => {
     const name = String(names[i]);
-    return rowOf(one, asked.anonymise ? `session-${String(i + 1)}` : name, asked.ended.includes(name), known, asked);
+    return rowOf(one, asked.anonymise ? `session-${String(i + 1)}` : name, asked.ended.includes(name), known, asked.min, floors);
   });
   const unmatched = asked.ended.filter((name) => !names.includes(name)).length;
   if (unmatched > 0) io.err(`warmline: --ended names that match no active session: ${String(unmatched)}\n`);
-  io.out(asked.json ? jsonOf(rows, known, read, asked.floor) : tableOf(rows, known, read, asked.floor));
+  io.out(asked.json ? jsonOf(rows, known, read) : tableOf(rows, known, read, isOff(floors)));
   return 0;
 }
 
@@ -307,6 +343,10 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
   try {
     return await print(asked, io);
   } catch (error) {
+    if (error instanceof ConfigError) {
+      io.err(`warmline: wrong config file${asked.anonymise ? ", its path and fault hidden by --anonymise" : ` ${io.config}: ${error.message}`}\n`);
+      return 2;
+    }
     if (!(error instanceof Unreadable)) throw error;
     const what = asked.anonymise ? "a transcript or folder, its path hidden by --anonymise" : error.path;
     io.err(`warmline: cannot read ${what} (${error.code})\n`);

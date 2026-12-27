@@ -70,9 +70,19 @@ const REFERENCE = 4;
 /** A family and version inside a model string; a date suffix is not a version. */
 const MODEL = /claude-([a-z]+-\d+(?:-\d{1,2}(?!\d))?)/;
 
+/** Whether the table holds that family and version. */
+export function isPriced(name: string): boolean {
+  return Object.hasOwn(TABLE, name);
+}
+
+/** The family and version a model string names, in the table or not, or undefined when it names none. */
+export function nameOf(model: string): string | undefined {
+  return MODEL.exec(model)?.[1];
+}
+
 /** The prices of the model a model string names, for a prompt of that many tokens, or undefined for a model the table does not hold. */
 export function priceOf(model: string, prompt: number): Price | undefined {
-  const name = MODEL.exec(model)?.[1];
+  const name = nameOf(model);
   if (name === undefined) return undefined;
   const row = TABLE[name];
   if (row === undefined) return undefined;

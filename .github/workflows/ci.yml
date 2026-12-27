@@ -42,7 +42,7 @@ jobs:
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
           tar -tzf "$RUNNER_TEMP"/warmline-*.tgz | LC_ALL=C sort > "$RUNNER_TEMP/files"
-          printf 'package/%s\n' LICENSE-APACHE LICENSE-MIT README.md dist/cli/bin.js dist/cli/run.js dist/errors.js dist/model.js dist/prices.js dist/reader.js dist/segment.js package.json | diff - "$RUNNER_TEMP/files"
+          printf 'package/%s\n' LICENSE-APACHE LICENSE-MIT README.md dist/cli/bin.js dist/cli/run.js dist/config.js dist/errors.js dist/model.js dist/prices.js dist/reader.js dist/segment.js package.json | diff - "$RUNNER_TEMP/files"
           npm install --offline --prefix "$RUNNER_TEMP/outside" "$RUNNER_TEMP"/warmline-*.tgz
           mkdir "$RUNNER_TEMP/none"
           "$RUNNER_TEMP/outside/node_modules/.bin/warmline" --projects "$RUNNER_TEMP/none" --json | grep -F '"estimate": true'

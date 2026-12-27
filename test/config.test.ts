@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigError, OFF, configPath, floorFor, floorOf, parseConfig } from "../src/config.ts";
-import type { Floors } from "../src/config.ts";
+import type { Floor, Floors } from "../src/config.ts";
 import { calls, line, projects, runConfigured } from "./helpers.ts";
 import type { Printed } from "./helpers.ts";
 
@@ -83,7 +83,7 @@ describe("the config file", () => {
 });
 
 describe("the floor of a session", () => {
-  const floors: Floors = { floor: { share: 0.8 }, models: new Map([["opus-5-6", { tokens: 5 }], ["haiku-5-5", "off"]]) };
+  const floors: Floors = { floor: { share: 0.8 }, models: new Map<string, Floor>([["opus-5-6", { tokens: 5 }], ["haiku-5-5", "off"]]) };
 
   it("is its model's, or else the general one", () => {
     expect(floorFor(floors, "claude-opus-5-6", 300_000)).toBe(5);

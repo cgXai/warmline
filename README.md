@@ -4,7 +4,7 @@
 
 warmline is a command-line tool for Claude Code users, on macOS and Linux. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
-**By default it gives no early advice**: Claude Code sessions compact by themselves, and warmline shows its estimates and says `keep`. Ask for earlier advice with `--floor`.
+**By default it gives no early advice**: Claude Code sessions compact by themselves, and warmline shows its estimates and says `keep`. Ask for earlier advice with `--floor`, or [in a config file](#set-the-floor-for-good).
 
 > **It counts tokens only.** Each compaction can lose details your session needs. What a compaction loses has not been measured, for any model, and warmline cannot see it. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). That is why early advice is your choice. The floor you set with `--floor` is a guard on quality: no measurement says which one is right.
 
@@ -48,7 +48,7 @@ Beside each advice to compact, warmline prints how many times more compactions f
 |---|---|
 | `--projects DIR` | the transcripts' folder (default `~/.claude/projects`) |
 | `--ended SESSION` | this session's task has ended; repeatable; the name is the one the table shows without `--anonymise` |
-| `--floor TOKENS` | advise compacting from this context on (default: no early advice) |
+| `--floor FLOOR` | advise compacting from this context on: `off` (default), a number of tokens, or a percentage of the automatic trigger, such as `80%` |
 | `--min TOKENS` | advise only over this saving (default 0) |
 | `--learn-days DAYS` | read the transcripts changed in the last DAYS days (default 7) |
 | `--anonymise` | print no folder name, path or model |
@@ -56,11 +56,30 @@ Beside each advice to compact, warmline prints how many times more compactions f
 | `--now EPOCH_SECONDS` | use this time as the clock |
 | `--help` | print the usage |
 
-Exit status: 0 when it advises, 2 when a folder or transcript cannot be read, 64 for a wrong option.
+Exit status: 0 when it advises, 2 when a folder, a transcript or the config file cannot be read or understood, 64 for a wrong option.
+
+### Set the floor for good
+
+warmline reads its own config file, `~/.config/warmline/config.json` (or `warmline/config.json` under `$XDG_CONFIG_HOME`), when there is one. It never writes it, and never reads or changes Claude Code's settings.
+
+```json
+{
+  "floor": "80%",
+  "models": { "opus-5-6": 250000, "haiku-5-5": "off" }
+}
+```
+
+Both keys are optional. A floor takes the same three forms as `--floor`:
+
+- `"off"`: no early advice;
+- a number of tokens: advise from there. `0` means from the best context;
+- a percentage of the session's own automatic trigger. It follows your own compactions and also fits a 1M window, where a fixed number would come early.
+
+`--floor` comes first and then the file is not read. Next comes the session's model, then `"floor"`. warmline ships no floor for any model, because no measurement supports one. The best context already follows each model's cache-read price. An unknown key, an unknown model or a wrong value stops with an error, so that a typing mistake shows.
 
 ## What it reads, and what it never does
 
-- It reads `~/.claude/projects/*/*.jsonl`, **read-only**. Subagents' transcripts are left out.
+- It reads `~/.claude/projects/*/*.jsonl` and its own config file, **read-only**. Subagents' transcripts are left out.
 - **Nothing leaves your machine**: warmline has no network code, writes no file and has no runtime dependency.
 - From each call it keeps the time, the model and the token counts. From each compaction Claude Code marks in the transcript, it keeps the time, whether it was automatic, and the sizes before and after. It also reads the ids of both, only to count each once. The lines that hold them are parsed whole, but message contents are never kept or printed.
 - The table shows these columns: **session**, context, growth per call, calls since the last compaction, calls to the automatic compaction, estimated saving, best context, advice.

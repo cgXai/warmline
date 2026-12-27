@@ -80,11 +80,16 @@ function bestOf(auto: number, post: number, cost: number, { cacheRead, growth }:
   return Math.min(auto, post + Math.sqrt((2 * (cost + cacheRead * post) * growth) / cacheRead));
 }
 
+/** The automatic trigger of a session, or undefined when it is unknown. */
+export function triggerOf(window1m: boolean, known: Constants): number | undefined {
+  return window1m ? known.auto1m : known.auto;
+}
+
 /** The estimate for one session, or undefined when its trigger is unknown. */
 export function estimate(state: SessionState, known: Constants): Estimate | undefined {
   const { ctx, growth, cacheRead } = state;
   const { post, cost, costLow } = known;
-  const auto = state.window1m ? known.auto1m : known.auto;
+  const auto = triggerOf(state.window1m, known);
   if (auto === undefined) return undefined;
   if (growth <= 0 || auto <= post) return { calls: 0, saving: 0, best: undefined, cycle: auto - post };
   const best: Best = { low: bestOf(auto, post, costLow, state), high: bestOf(auto, post, cost, state) };
