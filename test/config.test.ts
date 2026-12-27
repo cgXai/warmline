@@ -116,8 +116,8 @@ describe("the config file through the command line", () => {
     expect(await configured(text)).toEqual(advised("keep", null));
   });
 
-  it("leaves a model with no price unknown", async () => {
-    expect(await configured('{ "floor": 0 }', [], "claude-next-9")).toEqual(advised("unknown", null));
+  it("leaves a model with no price unknown, its floor shown all the same", async () => {
+    expect(await configured('{ "floor": 0 }', [], "claude-next-9")).toEqual(advised("unknown", 0));
   });
 
   it("comes after --floor, which takes the same forms and reads no file", async () => {

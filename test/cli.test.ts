@@ -119,7 +119,7 @@ describe("the JSON", () => {
       read: { transcripts: 3, days: 7 },
       malformed: 0,
       sessions: [
-        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, best: null, advice: "unknown", timesCompactions: null, floor: null },
+        { session: "project-wide", context: 600_000, growth: 10_000, callsSinceCompaction: 2, callsToAuto: null, saving: null, best: null, advice: "unknown", timesCompactions: null, floor: 300_000 },
         { session: "project-large", context: 320_000, growth: 500, callsSinceCompaction: 3, callsToAuto: 94, saving: near(455_565.54, 2), best: { low: near(155_677.64, 2), high: near(183_546.39, 2) }, advice: "compact now", timesCompactions: near(1.335, 9), floor: 300_000 },
         { session: "project-small", context: 101_000, growth: 1000, callsSinceCompaction: 2, callsToAuto: 266, saving: near(-341_042.88, 2), best: { low: near(178_740.08, 2), high: near(218_152.44, 2) }, advice: "keep", timesCompactions: null, floor: 300_000 },
       ],

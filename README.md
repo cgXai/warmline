@@ -40,6 +40,8 @@ warmline --json           # the same fields, for a script
 | `clear at next boundary` | you said the session's task has ended (`--ended SESSION`), and the context has reached its best context, and `--floor` if you gave one | write down the state of the work, then `/clear` |
 | `unknown` | the session's automatic trigger could not be learned, or its model has no price in the table | nothing: warmline does not guess |
 
+With no floor, warmline still advises a clear for a session you name with `--ended`, from its best context.
+
 Beside each advice to compact, warmline prints how many times more compactions following it means, compared with the automatic ones. `--floor 0` gives the advice that is best for tokens alone. The higher the floor, the fewer the extra compactions, and the smaller the saving.
 
 ## Options

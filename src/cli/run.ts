@@ -108,7 +108,7 @@ interface Row {
   readonly advice: Advice;
   /** How many times more compactions following it means, or null when it is not to compact. */
   readonly timesCompactions: number | null;
-  /** The floor it was held to, tokens, or null for none. */
+  /** The floor set for it, tokens, whatever the advice, or null for none. */
   readonly floor: number | null;
 }
 
@@ -254,7 +254,7 @@ function namesOf(active: readonly Active[]): string[] {
 function rowOf(one: Active, session: string, ended: boolean, known: Constants, min: number, floors: Floors): Row {
   const { ctx, growth, calls } = one.segment;
   const price = priceOf(one.model, ctx);
-  const floor = price === undefined ? undefined : floorFor(floors, one.model, triggerOf(one.window1m, known));
+  const floor = floorFor(floors, one.model, triggerOf(one.window1m, known));
   const { advice, estimate, times } =
     price === undefined
       ? { advice: "unknown" as const, estimate: undefined, times: undefined }
