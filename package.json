@@ -1,12 +1,27 @@
 {
   "name": "warmline",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
-  "description": "Pre-alpha. Reads Claude Code's local transcripts (usage counts only, read-only, nothing leaves the machine) and estimates whether compacting a session now would save tokens.",
+  "description": "Alpha. Reads Claude Code's local transcripts (usage counts only, read-only, nothing leaves the machine) and estimates whether compacting a session now would save tokens.",
   "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "author": "Clément Gérard",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cgXai/warmline.git"
+  },
   "bin": {
     "warmline": "./dist/cli/bin.js"
   },
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE*"
+  ],
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "engines": {
     "node": ">=22.18"
   },
@@ -17,7 +32,8 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run --coverage",
     "mutants": "stryker run stryker.config.json",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "prepack": "pnpm build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

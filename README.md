@@ -1,10 +1,26 @@
 # warmline
 
-**Status: pre-alpha, not published.** warmline is a command-line tool for Claude Code users. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
+> **Status: alpha (0.1.0-alpha.1), not on npm yet.** It has not had an independent review, and its default values come from one user's sessions. Expect breaking changes before 0.1.0.
 
-> **It counts tokens only.** Each compaction can lose details your session needs, and warmline cannot see that. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). So by default it says `keep` under 300,000 tokens. That floor is a guard on quality, not a measured value, and it is **provisional: awaiting the owner's word**.
+warmline is a command-line tool for Claude Code users, on macOS and Linux. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
+
+> **It counts tokens only.** Each compaction can lose details your session needs, and warmline cannot see that. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). So by default it says `keep` under 300,000 tokens. That floor is a guard on quality, not a measured value, and it is **provisional**.
 
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
+
+No support promise: it is shared as it is, to be adapted freely; issues and pull requests are welcome.
+
+## Try it
+
+From a clone, with Node.js 22.18 or later and pnpm:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+node dist/cli/bin.js --anonymise
+```
+
+Below, `warmline` stands for `node dist/cli/bin.js`.
 
 ```sh
 warmline                  # a table, one row per active session
@@ -118,8 +134,10 @@ Node.js 22.18 or later, and pnpm.
 
 ```sh
 pnpm check      # types, lint, tests with 100 % coverage
-pnpm mutants    # mutation testing
+pnpm mutants    # mutation testing: fails on any surviving change
 ```
+
+CI runs both on every push to `main` and every pull request.
 
 ### Test notes
 
@@ -140,3 +158,9 @@ pnpm mutants    # mutation testing
 - **The privacy tests were tried on three planted leaks**: message contents or a compaction mark's other fields printed in the session column, and `--anonymise` printing the folder name. They failed on each, and passed on the untouched code.
 
 Every fixture is synthetic. A test refuses any transcript, home path or session folder name in the tree.
+
+## License
+
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
