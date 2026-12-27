@@ -4,7 +4,9 @@
 
 warmline is a command-line tool for Claude Code users, on macOS and Linux. For each session with a call in the last hour, it estimates whether compacting the session now would save tokens, and it prints one piece of advice.
 
-> **It counts tokens only.** Each compaction can lose details your session needs, and warmline cannot see that. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). So by default it says `keep` under 300,000 tokens. That floor is a guard on quality, not a measured value, and it is **provisional**.
+**By default it gives no early advice**: Claude Code sessions compact by themselves, and warmline shows its estimates and says `keep`. Ask for earlier advice with `--floor`.
+
+> **It counts tokens only.** Each compaction can lose details your session needs. What a compaction loses has not been measured, for any model, and warmline cannot see it. Compacting at the context it finds cheapest means **about twice as many compactions** (for a session growing by 1,200 tokens per call). That is why early advice is your choice. The floor you set with `--floor` is a guard on quality: no measurement says which one is right.
 
 Every saving it prints is an **estimate**, never a measurement. warmline never compacts anything itself.
 
@@ -23,7 +25,8 @@ node dist/cli/bin.js --anonymise
 Below, `warmline` stands for `node dist/cli/bin.js`.
 
 ```sh
-warmline                  # a table, one row per active session
+warmline                  # a table, one row per active session; no early advice by default
+warmline --floor 300000   # advise compacting, from 300,000 tokens on
 warmline --anonymise      # the same, safe to share: session-1, session-2...
 warmline --json           # the same fields, for a script
 ```
@@ -32,12 +35,12 @@ warmline --json           # the same fields, for a script
 
 | Advice | When | What to do |
 |---|---|---|
-| `keep` | the context is under its best context or under `--floor` (default 300,000), or compacting saves nothing | nothing: leave it to the automatic compaction |
-| `compact now` | the context has reached both, and the saving is over `--min` (default 0) | write down the state of the work, then `/compact <focus>` at the next pause |
-| `clear at next boundary` | the same, and you said the session's task has ended (`--ended SESSION`) | write down the state of the work, then `/clear` |
+| `keep` | no `--floor` was given, or the context is under it or under its best context, or compacting saves nothing | nothing: leave it to the automatic compaction |
+| `compact now` | with `--floor`: the context has reached both, and the saving is over `--min` (default 0) | write down the state of the work, then `/compact <focus>` at the next pause |
+| `clear at next boundary` | you said the session's task has ended (`--ended SESSION`), and the context has reached its best context, and `--floor` if you gave one | write down the state of the work, then `/clear` |
 | `unknown` | the session's automatic trigger could not be learned, or its model has no price in the table | nothing: warmline does not guess |
 
-Beside each advice to compact, warmline prints how many times more compactions following it means, compared with the automatic ones. `--floor 0` gives the advice that is best for tokens alone.
+Beside each advice to compact, warmline prints how many times more compactions following it means, compared with the automatic ones. `--floor 0` gives the advice that is best for tokens alone. The higher the floor, the fewer the extra compactions, and the smaller the saving.
 
 ## Options
 
@@ -45,7 +48,8 @@ Beside each advice to compact, warmline prints how many times more compactions f
 |---|---|
 | `--projects DIR` | the transcripts' folder (default `~/.claude/projects`) |
 | `--ended SESSION` | this session's task has ended; repeatable; the name is the one the table shows without `--anonymise` |
-| `--min TOKENS`, `--floor TOKENS` | the thresholds above |
+| `--floor TOKENS` | advise compacting from this context on (default: no early advice) |
+| `--min TOKENS` | advise only over this saving (default 0) |
 | `--learn-days DAYS` | read the transcripts changed in the last DAYS days (default 7) |
 | `--anonymise` | print no folder name, path or model |
 | `--json` | print JSON |
@@ -114,10 +118,11 @@ One user's 22 active sessions, on 2026-12-26, with constants learned from their 
 
 | `--floor` | `compact now` | `keep` | Estimated saving, all advised sessions |
 |---|---|---|---|
-| 300,000 (default) | 3 | 19 | 0.16M tokens |
+| not given (default) | 0 | 22 | none |
+| 300,000 | 3 | 19 | 0.16M tokens |
 | 0 | 6 | 16 | 0.85M tokens |
 
-The three that the default advises were 9 to 19 calls from their automatic compaction, so they had little left to save. This is one user on one day, and the savings are estimates.
+This is what each floor gives, for those who ask for one. The three advised at 300,000 were 9 to 19 calls from their automatic compaction, so they had little left to save. This is one user on one day, and the savings are estimates.
 
 ## Limits
 

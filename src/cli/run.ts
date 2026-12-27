@@ -2,7 +2,7 @@
 
 import { parseArgs } from "node:util";
 import { codeOf, messageOf } from "../errors.ts";
-import { FLOOR, MIN, advise } from "../model.ts";
+import { MIN, advise } from "../model.ts";
 import type { Advice, Best, Constants } from "../model.ts";
 import { PRICE_SOURCE, factorOf, priceOf } from "../prices.ts";
 import { listTranscripts, readCalls } from "../reader.ts";
@@ -38,6 +38,9 @@ const BEST = "best context = after + square root of (2 x (cost + cache-read rati
 /** What no estimate counts. */
 const TOKENS_ONLY = "Tokens only: what a compaction loses is not counted, and following this advice means more compactions.";
 
+/** What the table says when no floor is given. */
+const NO_FLOOR = "No early advice by default: the sessions compact by themselves. --floor TOKENS asks for it from that context on, --floor 0 from the best context.";
+
 /** A session is active for an hour after its last call. */
 const ACTIVE_MS = 3_600_000;
 
@@ -54,8 +57,8 @@ interface Flags {
   readonly ended: readonly string[];
   /** The saving a compaction must be over. */
   readonly min: number;
-  /** The least context worth one. */
-  readonly floor: number;
+  /** The least context worth one, or undefined for no early advice. */
+  readonly floor: number | undefined;
   /** How many days of transcripts the constants are learned from. */
   readonly learnDays: number;
   /** Whether names and paths are hidden. */
@@ -113,7 +116,7 @@ function flagsOf(argv: readonly string[], io: Io): Flags {
     args: [...argv],
     options: { projects: text, now: text, ended: { type: "string", multiple: true, default: [] }, min: text, floor: text, "learn-days": text, anonymise: yes, json: yes, help: yes },
   });
-  const number = (name: "now" | "min" | "floor" | "learn-days", fallback: number): number => {
+  const number = <T extends number | undefined>(name: "now" | "min" | "floor" | "learn-days", fallback: T): number | T => {
     const given = values[name];
     if (given === undefined) return fallback;
     const value = given.trim() === "" ? NaN : Number(given);
@@ -125,7 +128,7 @@ function flagsOf(argv: readonly string[], io: Io): Flags {
     now: number("now", io.now / 1000) * 1000,
     ended: values.ended,
     min: number("min", MIN),
-    floor: number("floor", FLOOR),
+    floor: number("floor", undefined),
     learnDays: number("learn-days", 7),
     anonymise: values.anonymise,
     json: values.json,
@@ -225,7 +228,7 @@ function rowOf(one: Active, session: string, ended: boolean, known: Constants, a
 }
 
 /** The JSON output. */
-function jsonOf(rows: readonly Row[], known: Constants, read: Read): string {
+function jsonOf(rows: readonly Row[], known: Constants, read: Read, floor: number | undefined): string {
   const { auto, autoSource, autoSamples, auto1m, auto1mSamples, post, cost, costLow, source, samples } = known;
   const constants = {
     auto: { value: auto, source: autoSource, samples: autoSamples },
@@ -234,7 +237,7 @@ function jsonOf(rows: readonly Row[], known: Constants, read: Read): string {
     cost: { value: cost, source, samples },
     costLow: { value: costLow, source, samples },
   };
-  return `${JSON.stringify({ estimate: true, formula: FORMULA, bestContext: BEST, note: TOKENS_ONLY, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, sessions: rows }, null, 2)}\n`;
+  return `${JSON.stringify({ estimate: true, formula: FORMULA, bestContext: BEST, note: TOKENS_ONLY, prices: PRICE_SOURCE, constants, read: { transcripts: read.transcripts, days: read.days }, malformed: read.malformed, floor: floor ?? null, sessions: rows }, null, 2)}\n`;
 }
 
 /** Tokens in thousands. */
@@ -243,7 +246,7 @@ function thousands(tokens: number): string {
 }
 
 /** The table output. */
-function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
+function tableOf(rows: readonly Row[], known: Constants, read: Read, floor: number | undefined): string {
   const lines = rows.map((row) => {
     const saving = row.saving === null ? "-" : (row.saving / 1e6).toFixed(2);
     const best = row.best === null ? "-" : `${thousands(row.best.low)}-${thousands(row.best.high)}`;
@@ -261,6 +264,7 @@ function tableOf(rows: readonly Row[], known: Constants, read: Read): string {
     ...lines,
     "",
     ...(rows.length === 0 ? ["No session made a call in the last hour."] : []),
+    ...(floor === undefined ? [NO_FLOOR] : []),
     TOKENS_ONLY,
     `ESTIMATE: ${FORMULA}.`,
     `ESTIMATE: ${BEST}. A range: the summary's length is not measured; the advice waits for the higher end.`,
@@ -283,7 +287,7 @@ async function print(asked: Flags, io: Io): Promise<number> {
   });
   const unmatched = asked.ended.filter((name) => !names.includes(name)).length;
   if (unmatched > 0) io.err(`warmline: --ended names that match no active session: ${String(unmatched)}\n`);
-  io.out(asked.json ? jsonOf(rows, known, read) : tableOf(rows, known, read));
+  io.out(asked.json ? jsonOf(rows, known, read, asked.floor) : tableOf(rows, known, read, asked.floor));
   return 0;
 }
 

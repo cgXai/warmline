@@ -33,9 +33,6 @@ export interface Constants {
  */
 export const DEFAULTS: Constants = { auto: 367_000, autoSource: "default", autoSamples: 628, auto1m: undefined, auto1mSamples: 0, post: 100_000, cost: 344_000, costLow: 150_000, source: "default", samples: 627 };
 
-/** Below this context, the advice is always to keep: a provisional guard on quality, since each compaction can lose details that tokens do not show. */
-export const FLOOR = 300_000;
-
 /** The advice is to keep unless the saving is over this: break-even. */
 export const MIN = 0;
 
@@ -111,12 +108,15 @@ export interface Advised {
   readonly times: number | undefined;
 }
 
-/** The advice for one session: compact once the context reaches the best one and the floor, when that saves more than the minimum. */
-export function advise(state: SessionState, known: Constants, min: number, floor: number): Advised {
+/**
+ * The advice for one session: compact once the context reaches the best one and the floor, when that saves more than the minimum. Without a
+ * floor, never: the session compacts by itself. A session the user says has ended is advised all the same, from the best context.
+ */
+export function advise(state: SessionState, known: Constants, min: number, floor: number | undefined): Advised {
   const found = estimate(state, known);
   if (found === undefined) return { advice: "unknown", estimate: undefined, times: undefined };
   const { best, saving, cycle } = found;
-  const from = Math.max(best?.high ?? Infinity, floor);
+  const from = Math.max(best?.high ?? Infinity, floor ?? (state.ended ? 0 : Infinity));
   if (state.ctx < from || saving <= min) return { advice: "keep", estimate: found, times: undefined };
   return { advice: state.ended ? "clear at next boundary" : "compact now", estimate: found, times: cycle / (from - known.post) };
 }
