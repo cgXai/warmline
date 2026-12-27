@@ -1,10 +1,9 @@
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigError, OFF, configPath, floorFor, floorOf, parseConfig } from "../src/config.ts";
 import type { Floor, Floors } from "../src/config.ts";
-import { calls, line, projects, runConfigured } from "./helpers.ts";
+import { calls, line, projects, runConfigured, temporary } from "./helpers.ts";
 import type { Printed } from "./helpers.ts";
 
 /** The clock of these tests. */
@@ -12,7 +11,7 @@ const NOW = Date.UTC(2026, 0, 1, 12);
 
 /** A config file holding that text. */
 function file(text: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), "warmline-config-")), "config.json");
+  const path = join(temporary(), "config.json");
   writeFileSync(path, text);
   return path;
 }

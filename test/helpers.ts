@@ -1,8 +1,8 @@
 /** Synthetic transcripts: usage-only assistant lines, never copied from a real transcript. */
-import { mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { run } from "../src/cli/run.ts";
 import type { Call } from "../src/segment.ts";
 
@@ -58,9 +58,18 @@ export function write(path: string, text: string): void {
   utimesSync(path, CHANGED, CHANGED);
 }
 
+/** A fresh temporary folder, removed when the test that asked for it ends, passed or failed. */
+export function temporary(): string {
+  const root = mkdtempSync(join(tmpdir(), "warmline-test-"));
+  onTestFinished(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  return root;
+}
+
 /** A fresh projects folder holding the given session folders, each with one transcript of the given lines. */
 export function projects(sessions: Readonly<Record<string, readonly string[]>>): string {
-  const root = mkdtempSync(join(tmpdir(), "warmline-test-"));
+  const root = temporary();
   for (const [folder, lines] of Object.entries(sessions)) {
     mkdirSync(join(root, folder), { recursive: true });
     write(join(root, folder, "session.jsonl"), lines.map((text) => text + "\n").join(""));

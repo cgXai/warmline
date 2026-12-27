@@ -1,10 +1,9 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { entryOf, listTranscripts, markOf, readCalls } from "../src/reader.ts";
 import type { Call } from "../src/segment.ts";
-import { call, calls, line, markLine, projects, userLine } from "./helpers.ts";
+import { call, calls, line, markLine, projects, temporary, userLine } from "./helpers.ts";
 
 /** When the synthetic calls start. */
 const T0 = Date.UTC(2026, 0, 1);
@@ -131,7 +130,7 @@ describe("one transcript", () => {
   });
 
   it("reads a last line with no newline, and an empty file", async () => {
-    const root = mkdtempSync(join(tmpdir(), "warmline-test-"));
+    const root = temporary();
     writeFileSync(join(root, "open.jsonl"), line(call(T0, 5000)));
     writeFileSync(join(root, "empty.jsonl"), "");
     expect((await readCalls(join(root, "open.jsonl"))).calls).toHaveLength(1);
